@@ -1192,6 +1192,9 @@ void BuildGhostSection(SectionBuilder &builder) {
 	add(Setting::HideStoryViews,
 		u"privacy/ghost_story_views"_q,
 		tr::lng_custom_ghost_story_views());
+	add(Setting::AutoOffline,
+		u"privacy/ghost_auto_offline"_q,
+		tr::lng_custom_ghost_auto_offline());
 	builder.addSkip();
 	builder.addDividerText(tr::lng_custom_ghost_about());
 	builder.addDivider();

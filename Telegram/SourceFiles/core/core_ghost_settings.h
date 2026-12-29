@@ -22,6 +22,7 @@ enum class Setting {
 	HideReadReceipts,
 	HideVoicePlaybackReceipts,
 	HideStoryViews,
+	AutoOffline,
 };
 
 [[nodiscard]] bool Get(not_null<Main::Session*> session, Setting setting);
@@ -36,5 +37,6 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value);
 [[nodiscard]] bool HidesReadReceipts(not_null<PeerData*> peer);
 [[nodiscard]] bool HidesVoicePlaybackReceipts(not_null<PeerData*> peer);
 [[nodiscard]] bool HidesStoryViews(not_null<Main::Session*> session);
+[[nodiscard]] bool AutoOfflineEnabled(not_null<Main::Session*> session);
 
 } // namespace Core::Ghost

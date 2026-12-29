@@ -32,6 +32,7 @@ namespace {
 		case Setting::HideVoicePlaybackReceipts:
 			return "hide_voice_playback_receipts";
 		case Setting::HideStoryViews: return "hide_story_views";
+		case Setting::AutoOffline: return "auto_offline";
 		}
 		Unexpected("Value in Ghost::Setting.");
 	}();
@@ -49,7 +50,7 @@ namespace {
 bool Get(not_null<Main::Session*> session, Setting setting) {
 	return App().settings().readPref<bool>(
 		Key(session, setting),
-		setting != Setting::Enabled);
+		setting != Setting::Enabled && setting != Setting::AutoOffline);
 }
 
 rpl::producer<bool> Value(
@@ -92,6 +93,10 @@ bool HidesStoryViews(not_null<Main::Session*> session) {
 		&& Get(session, Setting::HideStoryViews);
 }
 
+bool AutoOfflineEnabled(not_null<Main::Session*> session) {
+	return HidesOnline(session) && Get(session, Setting::AutoOffline);
+}
+
 void Set(not_null<Main::Session*> session, Setting setting, bool value) {
 	if (Get(session, setting) == value) {
 		return;
@@ -100,6 +105,7 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value) {
 	const auto hidTyping = HidesTyping(session);
 	const auto hidReadReceipts = HidesReadReceipts(session);
 	const auto hidStoryViews = HidesStoryViews(session);
+	const auto autoOffline = AutoOfflineEnabled(session);
 	App().settings().writePref<bool>(Key(session, setting), value);
 	App().saveSettings();
 	if (!hidTyping && HidesTyping(session)) {
@@ -113,6 +119,9 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value) {
 	}
 	if (hidOnline != HidesOnline(session)) {
 		session->updates().updateOnline();
+	}
+	if (autoOffline != AutoOfflineEnabled(session)) {
+		session->updates().refreshAutoOffline();
 	}
 }
 

@@ -45,6 +45,8 @@ public:
 	[[nodiscard]] int32 pts() const;
 
 	void updateOnline(crl::time lastNonIdleTime = 0);
+	void observeOwnStatus(const MTPUserStatus &status);
+	void refreshAutoOffline();
 	[[nodiscard]] bool isIdle() const;
 	[[nodiscard]] rpl::producer<bool> isIdleValue() const;
 	void checkIdleFinish(crl::time lastNonIdleTime = 0);
@@ -102,6 +104,8 @@ private:
 		const MTPupdates_ChannelDifference &result);
 
 	void updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline);
+	[[nodiscard]] bool canAutoOffline() const;
+	void sendAutoOffline();
 	void sendPing();
 	void getDifferenceByPts();
 	void getDifferenceAfterFail();
@@ -183,6 +187,10 @@ private:
 	int32 _updatesSeq = 0;
 	base::Timer _noUpdatesTimer;
 	base::Timer _onlineTimer;
+	base::Timer _autoOfflineTimer;
+	TimeId _observedOnlineTill = 0;
+	TimeId _handledOnlineTill = 0;
+	crl::time _nextAutoOfflineAt = 0;
 
 	PtsWaiter _ptsWaiter;
 	std::optional<

@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_premium.h"
 #include "api/api_text_entities.h"
 #include "api/api_user_names.h"
+#include "api/api_updates.h"
 #include "apiwrap.h"
 #include "base/platform/base_platform_info.h"
 #include "base/call_delayed.h"
@@ -999,6 +1000,9 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 			: Data::LastseenStatus::LongAgo(false);
 		if (result->updateLastseen(lastseen)) {
 			flags |= UpdateFlag::OnlineStatus;
+		}
+		if (status && result->isSelf()) {
+			session().updates().observeOwnStatus(*status);
 		}
 	}
 

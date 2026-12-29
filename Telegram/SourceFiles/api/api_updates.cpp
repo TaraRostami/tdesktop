@@ -88,6 +88,7 @@ namespace Api {
 namespace {
 
 constexpr auto kChannelGetDifferenceLimit = 100;
+constexpr auto kAutoOfflineCooldown = crl::time(10 * 1000);
 
 // 1s wait after show channel history before sending getChannelDifference.
 constexpr auto kWaitForChannelGetDifference = crl::time(1000);
@@ -264,6 +265,7 @@ Updates::Updates(not_null<Main::Session*> session)
 : _session(session)
 , _noUpdatesTimer([=] { sendPing(); })
 , _onlineTimer([=] { updateOnline(); })
+, _autoOfflineTimer([=] { sendAutoOffline(); })
 , _ptsWaiter(this)
 , _byPtsTimer([=] { getDifferenceByPts(); })
 , _bySeqTimer([=] { getDifference(); })
@@ -1117,6 +1119,54 @@ void Updates::updateOnline(crl::time lastNonIdleTime) {
 	updateOnline(lastNonIdleTime, false);
 }
 
+void Updates::observeOwnStatus(const MTPUserStatus &status) {
+	if (status.type() == mtpc_userStatusOnline) {
+		_observedOnlineTill = status.c_userStatusOnline().vexpires().v;
+	} else {
+		_observedOnlineTill = 0;
+		_handledOnlineTill = 0;
+	}
+	refreshAutoOffline();
+}
+
+bool Updates::canAutoOffline() const {
+	return !Core::Quitting()
+		&& Core::Ghost::AutoOfflineEnabled(_session)
+		&& (_observedOnlineTill > base::unixtime::now())
+		&& (_observedOnlineTill != _handledOnlineTill);
+}
+
+void Updates::refreshAutoOffline() {
+	if (!canAutoOffline()) {
+		_autoOfflineTimer.cancel();
+		return;
+	}
+	const auto delay = std::max(
+		crl::time(1),
+		_nextAutoOfflineAt - crl::now());
+	if (!_autoOfflineTimer.isActive()
+		|| _autoOfflineTimer.remainingTime() > delay) {
+		_autoOfflineTimer.callOnce(delay);
+	}
+}
+
+void Updates::sendAutoOffline() {
+	if (!canAutoOffline()) {
+		return;
+	}
+	const auto now = crl::now();
+	if (now < _nextAutoOfflineAt) {
+		refreshAutoOffline();
+		return;
+	}
+	_handledOnlineTill = _observedOnlineTill;
+	_nextAutoOfflineAt = now + kAutoOfflineCooldown;
+	api().request(base::take(_onlineRequest)).cancel();
+	_onlineRequest = api().request(MTPaccount_UpdateStatus(
+		MTP_bool(true)
+	)).send();
+}
+
 bool Updates::isIdle() const {
 	return _isIdle.current();
 }
@@ -1165,6 +1215,11 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 
 		_lastWasOnline = isOnline;
 		_lastSetOnline = ms;
+		if (!isOnline && Core::Ghost::AutoOfflineEnabled(_session)) {
+			_handledOnlineTill = _observedOnlineTill;
+			_nextAutoOfflineAt = ms + kAutoOfflineCooldown;
+			_autoOfflineTimer.cancel();
+		}
 		if (!Core::Quitting()) {
 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
 				MTP_bool(!isOnline)
@@ -2293,6 +2348,7 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 			}
 		}
 		if (UserId(d.vuser_id()) == session().userId()) {
+			observeOwnStatus(d.vstatus());
 			if (d.vstatus().type() == mtpc_userStatusOffline
 				|| d.vstatus().type() == mtpc_userStatusEmpty) {
 				updateOnline(Core::App().lastNonIdleTime(), true);
