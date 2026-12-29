@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/unixtime.h"
+#include "core/core_ghost_settings.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
 #include "data/data_user.h"
@@ -52,6 +53,26 @@ void SendProgressManager::cancelTyping(not_null<History*> history) {
 	cancel(history, SendProgressType::Typing);
 }
 
+void SendProgressManager::cancelPendingTyping() {
+	_stopTypingTimer.cancel();
+	_stopTypingHistory = nullptr;
+	for (auto i = _requests.begin(); i != _requests.end();) {
+		if (i->first.type == SendProgressType::Typing) {
+			_session->api().request(i->second).cancel();
+			i = _requests.erase(i);
+		} else {
+			++i;
+		}
+	}
+	for (auto i = _updated.begin(); i != _updated.end();) {
+		if (i->first.type == SendProgressType::Typing) {
+			i = _updated.erase(i);
+		} else {
+			++i;
+		}
+	}
+}
+
 void SendProgressManager::update(
 		not_null<History*> history,
 		SendProgressType type,
@@ -64,6 +85,11 @@ void SendProgressManager::update(
 		MsgId topMsgId,
 		SendProgressType type,
 		int progress) {
+	if (type == SendProgressType::Typing
+		&& Core::Ghost::HidesTyping(_session)) {
+		cancel(history, topMsgId, type);
+		return;
+	}
 	const auto peer = history->peer;
 	if (peer->isSelf()
 		|| (peer->isChannel()

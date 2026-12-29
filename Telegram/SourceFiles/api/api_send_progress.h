@@ -71,6 +71,7 @@ public:
 		not_null<History*> history,
 		SendProgressType type);
 	void cancelTyping(not_null<History*> history);
+	void cancelPendingTyping();
 
 private:
 	struct Key {

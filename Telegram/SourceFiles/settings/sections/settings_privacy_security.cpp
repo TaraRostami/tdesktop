@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "core/core_cloud_password.h"
+#include "core/core_ghost_settings.h"
 #include "core/core_settings.h"
 #include "core/update_checker.h"
 #include "data/components/passkeys.h"
@@ -1140,6 +1141,47 @@ void BuildConfirmationExtensions(SectionBuilder &builder) {
 	builder.addDividerText(tr::lng_settings_edit_extensions_about());
 }
 
+void BuildGhostSection(SectionBuilder &builder) {
+	using Setting = Core::Ghost::Setting;
+	const auto session = builder.session();
+
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"privacy/ghost"_q,
+		.title = tr::lng_custom_ghost_title(),
+		.keywords = { u"ghost mode"_q, u"online"_q, u"typing"_q },
+	});
+
+	const auto add = [&](Setting setting, QString id,
+			rpl::producer<QString> title) {
+		const auto toggle = builder.addButton({
+			.id = std::move(id),
+			.title = std::move(title),
+			.st = &st::settingsButtonNoIcon,
+			.toggled = Core::Ghost::Value(session, setting),
+			.keywords = { u"ghost mode"_q, u"online"_q, u"typing"_q },
+		});
+		if (toggle) {
+			toggle->toggledChanges() | rpl::on_next([=](bool value) {
+				Core::Ghost::Set(session, setting, value);
+			}, toggle->lifetime());
+		}
+	};
+
+	add(Setting::Enabled,
+		u"privacy/ghost_enable"_q,
+		tr::lng_custom_ghost_enable());
+	add(Setting::HideOnline,
+		u"privacy/ghost_online"_q,
+		tr::lng_custom_ghost_online());
+	add(Setting::HideTyping,
+		u"privacy/ghost_typing"_q,
+		tr::lng_custom_ghost_typing());
+	builder.addSkip();
+	builder.addDividerText(tr::lng_custom_ghost_about());
+	builder.addDivider();
+}
+
 void BuildPrivacySecuritySectionContent(SectionBuilder &builder) {
 	auto updateOnTick = rpl::single(
 	) | rpl::then(base::timer_each(kUpdateTimeout));
@@ -1149,6 +1191,7 @@ void BuildPrivacySecuritySectionContent(SectionBuilder &builder) {
 
 	BuildSecuritySection(builder, trigger());
 	BuildPrivacySection(builder);
+	BuildGhostSection(builder);
 	BuildArchiveAndMuteSection(builder);
 	BuildBotsAndWebsitesSection(builder);
 	BuildConfirmationExtensions(builder);

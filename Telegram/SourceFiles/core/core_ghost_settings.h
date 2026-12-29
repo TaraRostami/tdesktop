@@ -1,0 +1,31 @@
+/*
+This file is part of Telegram Desktop,
+the official desktop application for the Telegram messaging service.
+
+For license and copyright information please follow this link:
+https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+*/
+#pragma once
+
+namespace Main {
+class Session;
+} // namespace Main
+
+namespace Core::Ghost {
+
+enum class Setting {
+	Enabled,
+	HideOnline,
+	HideTyping,
+};
+
+[[nodiscard]] bool Get(not_null<Main::Session*> session, Setting setting);
+[[nodiscard]] rpl::producer<bool> Value(
+	not_null<Main::Session*> session,
+	Setting setting);
+void Set(not_null<Main::Session*> session, Setting setting, bool value);
+
+[[nodiscard]] bool HidesOnline(not_null<Main::Session*> session);
+[[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
+
+} // namespace Core::Ghost

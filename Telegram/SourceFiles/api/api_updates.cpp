@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/emoji_interactions.h"
 #include "chat_helpers/stickers_dice_pack.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/ephemeral_messages.h"
@@ -1133,13 +1134,13 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	});
 
 	const auto &config = _session->serverConfig();
-	bool isOnline = Core::App().hasActiveWindow(&session());
+	bool isActive = Core::App().hasActiveWindow(&session());
 	int updateIn = config.onlineUpdatePeriod;
 	Assert(updateIn >= 0);
-	if (isOnline) {
+	if (isActive) {
 		const auto idle = crl::now() - lastNonIdleTime;
 		if (idle >= config.offlineIdleTimeout) {
-			isOnline = false;
+			isActive = false;
 			if (!isIdle()) {
 				_isIdle = true;
 				_idleFinishTimer.callOnce(900);
@@ -1151,6 +1152,11 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 			Assert(updateIn >= 0);
 		}
 	}
+	const auto ghost = Core::Ghost::HidesOnline(_session);
+	const auto isOnline = isActive && !ghost;
+	const auto becameInactive = _lastWasActive && !isActive;
+	const auto wasOnline = _lastWasOnline;
+	_lastWasActive = isActive;
 	auto ms = crl::now();
 	if (isOnline != _lastWasOnline
 		|| (isOnline && _lastSetOnline + config.onlineUpdatePeriod <= ms)
@@ -1181,7 +1187,9 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 			self,
 			Data::PeerUpdate::Flag::OnlineStatus);
 		if (!isOnline) { // Went offline, so we need to save message draft to the cloud.
-			api().saveCurrentDraftToCloud();
+			if (!ghost || !isActive) {
+				api().saveCurrentDraftToCloud();
+			}
 			session().data().maybeStopWatchForOffline(self);
 		}
 
@@ -1191,6 +1199,9 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 			updateIn,
 			int(_lastSetOnline + config.onlineUpdatePeriod - ms));
 		Assert(updateIn >= 0);
+	}
+	if (ghost && becameInactive && !wasOnline) {
+		api().saveCurrentDraftToCloud();
 	}
 	_onlineTimer.callOnce(updateIn);
 }
