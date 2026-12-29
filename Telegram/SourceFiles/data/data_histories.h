@@ -118,12 +118,15 @@ public:
 		Fn<mtpRequestId(Fn<void()> finish)> generator);
 	void cancelRequest(int id);
 
-	using PreparedMessage = std::variant<
-		MTPmessages_SendMessage,
-		MTPmessages_SendMedia,
-		MTPmessages_SendInlineBotResult,
-		MTPmessages_SendMultiMedia,
-		MTPmessages_ForwardMessages>;
+	struct PreparedMessage {
+		std::variant<
+			MTPmessages_SendMessage,
+			MTPmessages_SendMedia,
+			MTPmessages_SendInlineBotResult,
+			MTPmessages_SendMultiMedia,
+			MTPmessages_ForwardMessages> request;
+		bool direct = false;
+	};
 	int sendPreparedMessage(
 		not_null<History*> history,
 		FullReplyTo replyTo,
@@ -134,12 +137,18 @@ public:
 
 	struct ReplyToPlaceholder {
 	};
-	template <typename RequestType, typename ...Args>
-	static auto PrepareMessage(const Args &...args)
+	template <typename RequestType, typename Flags, typename ...Args>
+	static auto PrepareMessage(const Flags &flags, const Args &...args)
 	-> Fn<Histories::PreparedMessage(not_null<History*>, FullReplyTo)> {
 		return [=](not_null<History*> history, FullReplyTo replyTo)
-		-> RequestType {
-			return { ReplaceReplyIds(history, args, replyTo)... };
+		-> PreparedMessage {
+			using Flag = typename RequestType::Flag;
+			const auto direct = !(flags.v & Flag::f_schedule_date)
+				&& !(flags.v & Flag::f_quick_reply_shortcut);
+			return {
+				RequestType{ flags, ReplaceReplyIds(history, args, replyTo)... },
+				direct,
+			};
 		};
 	}
 

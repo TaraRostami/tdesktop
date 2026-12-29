@@ -1157,46 +1157,52 @@ void BuildGhostSection(SectionBuilder &builder) {
 
 	const auto add = [&](Setting setting, QString id,
 			rpl::producer<QString> title) {
-		const auto toggle = builder.addButton({
+		const auto checkbox = builder.addCheckbox({
 			.id = std::move(id),
 			.title = std::move(title),
-			.st = &st::settingsButtonNoIcon,
-			.toggled = Core::Ghost::Value(session, setting),
+			.checked = Core::Ghost::Get(session, setting),
 			.keywords = {
 				u"ghost mode"_q, u"online"_q, u"typing"_q,
 				u"read receipts"_q, u"voice"_q, u"stories"_q,
 			},
 		});
-		if (toggle) {
-			toggle->toggledChanges() | rpl::on_next([=](bool value) {
+		if (checkbox) {
+			Core::Ghost::Value(session, setting) | rpl::on_next(
+				[=](bool value) { checkbox->setChecked(value); },
+				checkbox->lifetime());
+			checkbox->checkedChanges() | rpl::on_next([=](bool value) {
 				Core::Ghost::Set(session, setting, value);
-			}, toggle->lifetime());
+			}, checkbox->lifetime());
 		}
 	};
 
 	add(Setting::Enabled,
 		u"privacy/ghost_enable"_q,
 		tr::lng_custom_ghost_enable());
-	add(Setting::HideOnline,
-		u"privacy/ghost_online"_q,
-		tr::lng_custom_ghost_online());
-	add(Setting::HideTyping,
-		u"privacy/ghost_typing"_q,
-		tr::lng_custom_ghost_typing());
-	add(Setting::HideReadReceipts,
-		u"privacy/ghost_read_receipts"_q,
-		tr::lng_custom_ghost_read_receipts());
-	add(Setting::HideVoicePlaybackReceipts,
-		u"privacy/ghost_voice_playback"_q,
-		tr::lng_custom_ghost_voice_playback());
-	add(Setting::HideStoryViews,
-		u"privacy/ghost_story_views"_q,
-		tr::lng_custom_ghost_story_views());
-	add(Setting::AutoOffline,
-		u"privacy/ghost_auto_offline"_q,
-		tr::lng_custom_ghost_auto_offline());
+	builder.scope([&] {
+		add(Setting::HideOnline,
+			u"privacy/ghost_online"_q,
+			tr::lng_custom_ghost_online());
+		add(Setting::HideTyping,
+			u"privacy/ghost_typing"_q,
+			tr::lng_custom_ghost_typing());
+		add(Setting::HideReadReceipts,
+			u"privacy/ghost_read_receipts"_q,
+			tr::lng_custom_ghost_read_receipts());
+		add(Setting::HideVoicePlaybackReceipts,
+			u"privacy/ghost_voice_playback"_q,
+			tr::lng_custom_ghost_voice_playback());
+		add(Setting::HideStoryViews,
+			u"privacy/ghost_story_views"_q,
+			tr::lng_custom_ghost_story_views());
+		add(Setting::AutoOffline,
+			u"privacy/ghost_auto_offline"_q,
+			tr::lng_custom_ghost_auto_offline());
+		add(Setting::DirectSendOffline,
+			u"privacy/ghost_direct_send_offline"_q,
+			tr::lng_custom_ghost_direct_send_offline());
+	}, Core::Ghost::GlobalEnabledValue());
 	builder.addSkip();
-	builder.addDividerText(tr::lng_custom_ghost_about());
 	builder.addDivider();
 }
 

@@ -1256,7 +1256,9 @@ int Histories::sendPreparedMessage(
 			return id;
 		}
 	}
-	return v::match(message(history, realReplyTo), [&](const auto &request) {
+	const auto prepared = message(history, realReplyTo);
+	const auto direct = prepared.direct;
+	return v::match(prepared.request, [&](const auto &request) {
 		const auto type = RequestType::Send;
 		return sendRequest(history, type, [=](Fn<void()> finish) {
 			const auto session = &_owner->session();
@@ -1267,7 +1269,7 @@ int Histories::sendPreparedMessage(
 					const MTPUpdates &result,
 					const MTP::Response &response) {
 				api->applyUpdates(result, randomId);
-				session->updates().notePresenceActivity();
+				session->updates().notePresenceActivity(direct);
 				done(result, response);
 				finish();
 			}).fail([=](

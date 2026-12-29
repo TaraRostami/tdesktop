@@ -46,7 +46,7 @@ public:
 
 	void updateOnline(crl::time lastNonIdleTime = 0);
 	void observeOwnStatus(const MTPUserStatus &status);
-	void notePresenceActivity();
+	void notePresenceActivity(bool directSend = false);
 	void refreshAutoOffline();
 	[[nodiscard]] bool isIdle() const;
 	[[nodiscard]] rpl::producer<bool> isIdleValue() const;
@@ -200,6 +200,8 @@ private:
 	int _ghostOfflineAttempts = 0;
 	mtpRequestId _ghostOfflineRequest = 0;
 	bool _quitGhostOfflineAttempted = false;
+	bool _directSendOfflinePending = false;
+	bool _directSendImmediate = false;
 
 	PtsWaiter _ptsWaiter;
 	std::optional<

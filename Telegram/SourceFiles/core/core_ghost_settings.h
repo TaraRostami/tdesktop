@@ -23,7 +23,12 @@ enum class Setting {
 	HideVoicePlaybackReceipts,
 	HideStoryViews,
 	AutoOffline,
+	DirectSendOffline,
 };
+
+[[nodiscard]] bool GlobalEnabled();
+[[nodiscard]] rpl::producer<bool> GlobalEnabledValue();
+void SetGlobalEnabled(bool value);
 
 [[nodiscard]] bool Get(not_null<Main::Session*> session, Setting setting);
 [[nodiscard]] rpl::producer<bool> Value(
@@ -38,5 +43,6 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value);
 [[nodiscard]] bool HidesVoicePlaybackReceipts(not_null<PeerData*> peer);
 [[nodiscard]] bool HidesStoryViews(not_null<Main::Session*> session);
 [[nodiscard]] bool AutoOfflineEnabled(not_null<Main::Session*> session);
+[[nodiscard]] bool DirectSendOfflineEnabled(not_null<Main::Session*> session);
 
 } // namespace Core::Ghost

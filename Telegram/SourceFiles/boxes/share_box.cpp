@@ -2268,27 +2268,30 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 					for (auto &value : randoms) {
 						value = base::RandomValue<MTPlong>();
 					}
-					return MTPmessages_ForwardMessages(
-						MTP_flags(flags),
-						fromPeer->input(),
-						MTP_vector<MTPint>(mtpMsgIds),
-						MTP_vector<MTPlong>(randoms),
-						history->peer->input(),
-						MTP_int(realTopMsgId),
-						(sublistPeer
-							? MTP_inputReplyToMonoForum(
-								sublistPeer->input())
-							: MTPInputReplyTo()),
-						MTP_int(options.scheduled),
-						MTP_int(options.scheduleRepeatPeriod),
-						MTP_inputPeerEmpty(),
-						Data::ShortcutIdToMTP(
-							&history->session(),
-							options.shortcutId),
-						MTP_long(options.effectId),
-						MTP_int(videoTimestamp.value_or(0)),
-						MTP_long(starsPaid),
-						Api::SuggestToMTP(options.suggest));
+					return Data::Histories::PreparedMessage{
+						MTPmessages_ForwardMessages(
+							MTP_flags(flags),
+							fromPeer->input(),
+							MTP_vector<MTPint>(mtpMsgIds),
+							MTP_vector<MTPlong>(randoms),
+							history->peer->input(),
+							MTP_int(realTopMsgId),
+							(sublistPeer
+								? MTP_inputReplyToMonoForum(
+									sublistPeer->input())
+								: MTPInputReplyTo()),
+							MTP_int(options.scheduled),
+							MTP_int(options.scheduleRepeatPeriod),
+							MTP_inputPeerEmpty(),
+							Data::ShortcutIdToMTP(
+								&history->session(),
+								options.shortcutId),
+							MTP_long(options.effectId),
+							MTP_int(videoTimestamp.value_or(0)),
+							MTP_long(starsPaid),
+							Api::SuggestToMTP(options.suggest)),
+						!options.scheduled && !options.shortcutId,
+					};
 				};
 				histories.sendPreparedMessage(
 					threadHistory,

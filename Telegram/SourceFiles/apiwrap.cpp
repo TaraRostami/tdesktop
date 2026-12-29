@@ -4173,7 +4173,8 @@ void ApiWrap::sendAction(const SendAction &action) {
 			topic->readTillEnd();
 		} else if (sublist && sublist->parentChat()) {
 			sublist->readTillEnd();
-		} else {
+		} else if (!Core::Ghost::DirectSendOfflineEnabled(_session)
+			|| !Core::Ghost::HidesReadReceipts(action.history->peer)) {
 			_session->data().histories().readInbox(action.history);
 		}
 		action.history->getReadyFor(ShowAtTheEndMsgId);
@@ -4254,7 +4255,9 @@ FullMsgId ApiWrap::forwardMessages(
 	const auto history = action.history;
 	const auto peer = history->peer;
 
-	if (!action.options.scheduled && !action.options.shortcutId) {
+	if (!action.options.scheduled && !action.options.shortcutId
+		&& (!Core::Ghost::DirectSendOfflineEnabled(_session)
+			|| !Core::Ghost::HidesReadReceipts(peer))) {
 		histories.readInbox(history);
 	}
 	const auto sendAs = action.options.sendAs;
@@ -4352,31 +4355,34 @@ FullMsgId ApiWrap::forwardMessages(
 			} else {
 				flags &= ~SendFlag::f_top_msg_id;
 			}
-			return MTPmessages_ForwardMessages(
-				MTP_flags(flags),
-				forwardFrom->input(),
-				MTP_vector<MTPint>(ids),
-				MTP_vector<MTPlong>(randomIds),
-				history->peer->input(),
-				MTP_int(realTopMsgId),
-				(action.options.suggest
-					? ReplyToForMTP(history, replyTo)
-					: monoforumPeer
-					? MTP_inputReplyToMonoForum(
-						monoforumPeer->input())
-					: MTPInputReplyTo()),
-				MTP_int(action.options.scheduled),
-				MTP_int(action.options.scheduleRepeatPeriod),
-				(sendAs
-					? sendAs->input()
-					: MTP_inputPeerEmpty()),
-				Data::ShortcutIdToMTP(
-					&history->session(),
-					action.options.shortcutId),
-				MTP_long(action.options.effectId),
-				MTPint(),
-				MTP_long(starsPaid),
-				Api::SuggestToMTP(action.options.suggest));
+			return Data::Histories::PreparedMessage{
+				MTPmessages_ForwardMessages(
+					MTP_flags(flags),
+					forwardFrom->input(),
+					MTP_vector<MTPint>(ids),
+					MTP_vector<MTPlong>(randomIds),
+					history->peer->input(),
+					MTP_int(realTopMsgId),
+					(action.options.suggest
+						? ReplyToForMTP(history, replyTo)
+						: monoforumPeer
+						? MTP_inputReplyToMonoForum(
+							monoforumPeer->input())
+						: MTPInputReplyTo()),
+					MTP_int(action.options.scheduled),
+					MTP_int(action.options.scheduleRepeatPeriod),
+					(sendAs
+						? sendAs->input()
+						: MTP_inputPeerEmpty()),
+					Data::ShortcutIdToMTP(
+						&history->session(),
+						action.options.shortcutId),
+					MTP_long(action.options.effectId),
+					MTPint(),
+					MTP_long(starsPaid),
+					Api::SuggestToMTP(action.options.suggest)),
+				!action.options.scheduled && !action.options.shortcutId,
+			};
 		};
 		histories.sendPreparedMessage(
 			history,

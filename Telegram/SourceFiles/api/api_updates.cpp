@@ -1137,12 +1137,16 @@ void Updates::observeOwnStatus(const MTPUserStatus &status) {
 	refreshAutoOffline();
 }
 
-void Updates::notePresenceActivity() {
+void Updates::notePresenceActivity(bool directSend) {
 	if (!Core::Ghost::HidesOnline(_session)) {
 		return;
 	}
 	// A successful local action may change server presence without a self update.
 	_localPresenceUntil = crl::now() + kGhostPresenceEvidenceLifetime;
+	if (directSend && Core::Ghost::DirectSendOfflineEnabled(_session)) {
+		_directSendOfflinePending = true;
+		_directSendImmediate = true;
+	}
 	++_presenceRevision;
 	_ghostOfflineAttempts = 0;
 	if (Core::Quitting()) {
@@ -1167,10 +1171,18 @@ bool Updates::canAutoOffline() const {
 		&& !_ghostOfflineRequest
 		&& (_ghostOfflineAttempts < kGhostOfflineMaxAttempts)
 		&& hasGhostPresence()
-		&& (Core::Ghost::AutoOfflineEnabled(_session) || !_lastWasActive);
+		&& (Core::Ghost::AutoOfflineEnabled(_session)
+			|| !_lastWasActive
+			|| (_directSendOfflinePending
+				&& Core::Ghost::DirectSendOfflineEnabled(_session)));
 }
 
 void Updates::refreshAutoOffline() {
+	if (!Core::Ghost::DirectSendOfflineEnabled(_session)
+		|| _localPresenceUntil <= crl::now()) {
+		_directSendOfflinePending = false;
+		_directSendImmediate = false;
+	}
 	if (!Core::Ghost::HidesOnline(_session)) {
 		api().request(base::take(_ghostOfflineRequest)).cancel();
 		_localPresenceUntil = 0;
@@ -1181,9 +1193,9 @@ void Updates::refreshAutoOffline() {
 		_autoOfflineTimer.cancel();
 		return;
 	}
-	const auto delay = std::max(
-		crl::time(1),
-		_nextAutoOfflineAt - crl::now());
+	const auto delay = _directSendImmediate
+		? crl::time(1)
+		: std::max(crl::time(1), _nextAutoOfflineAt - crl::now());
 	if (!_autoOfflineTimer.isActive()
 		|| _autoOfflineTimer.remainingTime() > delay) {
 		_autoOfflineTimer.callOnce(delay);
@@ -1194,7 +1206,10 @@ void Updates::sendGhostOffline(bool lifecycle) {
 	if (_ghostOfflineRequest || !hasGhostPresence()) {
 		return;
 	}
-	if (!lifecycle && (!canAutoOffline() || crl::now() < _nextAutoOfflineAt)) {
+	const auto immediate = _directSendImmediate
+		&& Core::Ghost::DirectSendOfflineEnabled(_session);
+	if (!lifecycle && (!canAutoOffline()
+		|| (!immediate && crl::now() < _nextAutoOfflineAt))) {
 		refreshAutoOffline();
 		return;
 	}
@@ -1211,6 +1226,8 @@ void Updates::sendGhostOffline(bool lifecycle) {
 		_lifecycleOfflineRevision = _presenceRevision;
 	}
 	_autoOfflineTimer.cancel();
+	// Only fresh direct-send evidence bypasses the normal cooldown.
+	_directSendImmediate = false;
 	++_ghostOfflineAttempts;
 	_nextAutoOfflineAt = crl::now() + kAutoOfflineCooldown;
 	const auto revision = _presenceRevision;
@@ -1229,6 +1246,13 @@ void Updates::ghostOfflineFinished(uint64 revision, bool success) {
 	if (success && revision == _presenceRevision) {
 		_localPresenceUntil = 0;
 		_handledOnlineTill = _observedOnlineTill;
+		_directSendOfflinePending = false;
+		_directSendImmediate = false;
+	} else if (!success && revision == _presenceRevision
+		&& _ghostOfflineAttempts >= kGhostOfflineMaxAttempts) {
+		// Remote-only reports must not restart an exhausted direct-only retry.
+		_directSendOfflinePending = false;
+		_directSendImmediate = false;
 	}
 	if (Core::Quitting()) {
 		Core::App().quitPreventFinished();
