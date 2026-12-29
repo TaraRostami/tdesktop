@@ -20,6 +20,7 @@ enum class Setting {
 	HideOnline,
 	HideTyping,
 	HideReadReceipts,
+	HideVoicePlaybackReceipts,
 };
 
 [[nodiscard]] bool Get(not_null<Main::Session*> session, Setting setting);
@@ -32,5 +33,6 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value);
 [[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
 [[nodiscard]] bool HidesReadReceipts(not_null<Main::Session*> session);
 [[nodiscard]] bool HidesReadReceipts(not_null<PeerData*> peer);
+[[nodiscard]] bool HidesVoicePlaybackReceipts(not_null<PeerData*> peer);
 
 } // namespace Core::Ghost

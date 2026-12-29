@@ -28,12 +28,18 @@ namespace {
 		case Setting::HideOnline: return "hide_online";
 		case Setting::HideTyping: return "hide_typing";
 		case Setting::HideReadReceipts: return "hide_read_receipts";
+		case Setting::HideVoicePlaybackReceipts:
+			return "hide_voice_playback_receipts";
 		}
 		Unexpected("Value in Ghost::Setting.");
 	}();
 	auto result = "custom.ghost." + std::to_string(session->uniqueId()) + ".";
 	result.append(suffix);
 	return result;
+}
+
+[[nodiscard]] bool IsPrivateChat(not_null<PeerData*> peer) {
+	return peer->isUser() && !peer->isBot() && !peer->isSelf();
 }
 
 } // namespace
@@ -70,10 +76,13 @@ bool HidesReadReceipts(not_null<Main::Session*> session) {
 }
 
 bool HidesReadReceipts(not_null<PeerData*> peer) {
-	return peer->isUser()
-		&& !peer->isBot()
-		&& !peer->isSelf()
-		&& HidesReadReceipts(&peer->session());
+	return IsPrivateChat(peer) && HidesReadReceipts(&peer->session());
+}
+
+bool HidesVoicePlaybackReceipts(not_null<PeerData*> peer) {
+	return IsPrivateChat(peer)
+		&& Get(&peer->session(), Setting::Enabled)
+		&& Get(&peer->session(), Setting::HideVoicePlaybackReceipts);
 }
 
 void Set(not_null<Main::Session*> session, Setting setting, bool value) {

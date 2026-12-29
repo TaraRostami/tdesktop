@@ -848,7 +848,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_custom_ghost_online" = "Suppress automatic online status";
 "lng_custom_ghost_typing" = "Hide typing status";
 "lng_custom_ghost_read_receipts" = "Hide read receipts (private chats)";
-"lng_custom_ghost_about" = "Local to this account on this device. Private messages remain unread when viewed with read receipts hidden. Mark as read and sending messages work normally. Voice playback, story views and other server-side activity are not hidden by this preview. Other devices can still mark messages as read.";
+"lng_custom_ghost_voice_playback" = "Hide voice playback receipts";
+"lng_custom_ghost_about" = "Local to this account on this device. Private messages and ordinary received voice messages can remain unread or unplayed on the server. Mark as read and sending messages work normally. Voice playback protection excludes timed and view-once media, video messages, groups and bots. Story views and server-side online changes are not hidden. Other devices can still mark messages as read or played.";
 "lng_settings_last_seen" = "Last seen & online";
 "lng_settings_calls" = "Calls";
 "lng_settings_calls_peer_to_peer_title" = "Peer-to-peer";

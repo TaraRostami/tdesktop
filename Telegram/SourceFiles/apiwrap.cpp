@@ -71,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"
 #include "data/data_chat_participant_status.h"
+#include "data/data_document.h"
 #include "data/data_drafts.h"
 #include "data/data_folder.h"
 #include "data/data_forum.h"
@@ -139,6 +140,26 @@ constexpr auto kStatsSessionKillTimeout = 10 * crl::time(1000);
 using PhotoFileLocationId = Data::PhotoFileLocationId;
 using DocumentFileLocationId = Data::DocumentFileLocationId;
 using UpdatedFileReferences = Data::UpdatedFileReferences;
+
+[[nodiscard]] bool ShouldSkipContentRead(
+		not_null<HistoryItem*> item,
+		bool automatic) {
+	const auto peer = item->history()->peer;
+	if (automatic && Core::Ghost::HidesReadReceipts(peer)) {
+		return true;
+	}
+	if (!item->isRegular() || !item->isIncomingUnreadMedia()) {
+		return false;
+	}
+	const auto media = item->media();
+	if (!media || media->ttlSeconds() || media->webpage()) {
+		return false;
+	}
+	const auto document = media->document();
+	return document
+		&& document->isVoiceMessage()
+		&& Core::Ghost::HidesVoicePlaybackReceipts(peer);
+}
 
 [[nodiscard]] bool ShouldSkipPlainDraftCloudSave(
 		not_null<Main::Session*> session,
@@ -1600,7 +1621,7 @@ void ApiWrap::markContentsRead(
 		QVector<MTPint>>();
 	markedIds.reserve(items.size());
 	for (const auto &item : items) {
-		if ((automatic && Core::Ghost::HidesReadReceipts(item->history()->peer))
+		if (ShouldSkipContentRead(item, automatic)
 			|| !item->markContentsRead(true)
 			|| !item->isRegular()) {
 			continue;
@@ -1629,7 +1650,7 @@ void ApiWrap::markContentsRead(
 void ApiWrap::markContentsRead(
 		not_null<HistoryItem*> item,
 		bool automatic) {
-	if ((automatic && Core::Ghost::HidesReadReceipts(item->history()->peer))
+	if (ShouldSkipContentRead(item, automatic)
 		|| !item->markContentsRead(true)
 		|| !item->isRegular()) {
 		return;

@@ -1150,7 +1150,8 @@ void BuildGhostSection(SectionBuilder &builder) {
 		.id = u"privacy/ghost"_q,
 		.title = tr::lng_custom_ghost_title(),
 		.keywords = {
-			u"ghost mode"_q, u"online"_q, u"typing"_q, u"read receipts"_q,
+			u"ghost mode"_q, u"online"_q, u"typing"_q,
+			u"read receipts"_q, u"voice"_q,
 		},
 	});
 
@@ -1162,7 +1163,8 @@ void BuildGhostSection(SectionBuilder &builder) {
 			.st = &st::settingsButtonNoIcon,
 			.toggled = Core::Ghost::Value(session, setting),
 			.keywords = {
-				u"ghost mode"_q, u"online"_q, u"typing"_q, u"read receipts"_q,
+				u"ghost mode"_q, u"online"_q, u"typing"_q,
+				u"read receipts"_q, u"voice"_q,
 			},
 		});
 		if (toggle) {
@@ -1184,6 +1186,9 @@ void BuildGhostSection(SectionBuilder &builder) {
 	add(Setting::HideReadReceipts,
 		u"privacy/ghost_read_receipts"_q,
 		tr::lng_custom_ghost_read_receipts());
+	add(Setting::HideVoicePlaybackReceipts,
+		u"privacy/ghost_voice_playback"_q,
+		tr::lng_custom_ghost_voice_playback());
 	builder.addSkip();
 	builder.addDividerText(tr::lng_custom_ghost_about());
 	builder.addDivider();
