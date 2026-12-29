@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_histories.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "data/data_stories.h"
 #include "main/main_session.h"
 
 namespace Core::Ghost {
@@ -30,6 +31,7 @@ namespace {
 		case Setting::HideReadReceipts: return "hide_read_receipts";
 		case Setting::HideVoicePlaybackReceipts:
 			return "hide_voice_playback_receipts";
+		case Setting::HideStoryViews: return "hide_story_views";
 		}
 		Unexpected("Value in Ghost::Setting.");
 	}();
@@ -85,6 +87,11 @@ bool HidesVoicePlaybackReceipts(not_null<PeerData*> peer) {
 		&& Get(&peer->session(), Setting::HideVoicePlaybackReceipts);
 }
 
+bool HidesStoryViews(not_null<Main::Session*> session) {
+	return Get(session, Setting::Enabled)
+		&& Get(session, Setting::HideStoryViews);
+}
+
 void Set(not_null<Main::Session*> session, Setting setting, bool value) {
 	if (Get(session, setting) == value) {
 		return;
@@ -92,6 +99,7 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value) {
 	const auto hidOnline = HidesOnline(session);
 	const auto hidTyping = HidesTyping(session);
 	const auto hidReadReceipts = HidesReadReceipts(session);
+	const auto hidStoryViews = HidesStoryViews(session);
 	App().settings().writePref<bool>(Key(session, setting), value);
 	App().saveSettings();
 	if (!hidTyping && HidesTyping(session)) {
@@ -99,6 +107,9 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value) {
 	}
 	if (!hidReadReceipts && HidesReadReceipts(session)) {
 		session->data().histories().cancelPendingPrivateReads();
+	}
+	if (!hidStoryViews && HidesStoryViews(session)) {
+		session->data().stories().cancelPendingStoryViews();
 	}
 	if (hidOnline != HidesOnline(session)) {
 		session->updates().updateOnline();

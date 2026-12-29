@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/const_string.h"
 #include "base/unixtime.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "data/components/top_peers.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
@@ -1276,6 +1277,8 @@ void Stories::markAsRead(FullStoryId id, bool viewed) {
 	if (id.peer == _owner->session().userPeerId()) {
 		setViewedSelfTill(id.story);
 		return;
+	} else if (Core::Ghost::HidesStoryViews(&session())) {
+		return;
 	}
 	const auto maybeStory = lookup(id);
 	if (!maybeStory) {
@@ -1298,6 +1301,13 @@ void Stories::markAsRead(FullStoryId id, bool viewed) {
 	}
 	_markReadPending[id.peer] = id.story;
 	_markReadTimer.callOnce(kMarkAsReadDelay);
+}
+
+void Stories::cancelPendingStoryViews() {
+	_markReadTimer.cancel();
+	_incrementViewsTimer.cancel();
+	_markReadPending.clear();
+	_incrementViewsPending.clear();
 }
 
 StoryId Stories::viewedSelfTill() const {
@@ -1487,6 +1497,10 @@ void Stories::checkQuitPreventFinished() {
 }
 
 void Stories::sendMarkAsReadRequests() {
+	if (Core::Ghost::HidesStoryViews(&session())) {
+		cancelPendingStoryViews();
+		return;
+	}
 	_markReadTimer.cancel();
 	for (auto i = begin(_markReadPending); i != end(_markReadPending);) {
 		const auto [peerId, tillId] = *i;
@@ -1500,6 +1514,10 @@ void Stories::sendMarkAsReadRequests() {
 }
 
 void Stories::sendIncrementViewsRequests() {
+	if (Core::Ghost::HidesStoryViews(&session())) {
+		cancelPendingStoryViews();
+		return;
+	}
 	if (_incrementViewsPending.empty()) {
 		return;
 	}

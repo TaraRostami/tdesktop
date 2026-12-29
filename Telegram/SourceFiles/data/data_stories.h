@@ -204,6 +204,7 @@ public:
 
 	[[nodiscard]] bool isQuitPrevent();
 	void markAsRead(FullStoryId id, bool viewed);
+	void cancelPendingStoryViews();
 
 	[[nodiscard]] StoryId viewedSelfTill() const;
 	void setViewedSelfTill(StoryId tillId);
