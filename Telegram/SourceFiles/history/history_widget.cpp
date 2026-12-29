@@ -52,6 +52,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/tabbed_section.h"
 #include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "core/click_handler_types.h"
 #include "core/core_settings.h"
 #include "core/file_utilities.h"
@@ -4967,7 +4968,7 @@ void HistoryWidget::newItemAdded(not_null<HistoryItem*> item) {
 				_list->startEffectOnRead(item);
 			}
 			if (item->isUnreadMention() && !item->isUnreadMedia()) {
-				session().api().markContentsRead(item);
+				session().api().markContentsRead(item, true);
 			}
 			session().data().histories().readInboxOnNewMessage(item);
 
@@ -5011,7 +5012,7 @@ void HistoryWidget::maybeMarkReactionsRead(not_null<HistoryItem*> item) {
 		|| itemTop + view->height() > visibleBottom) {
 		return;
 	}
-	session().api().markContentsRead(item);
+	session().api().markContentsRead(item, true);
 }
 
 bool HistoryWidget::handleDrawToReplyRequest(
@@ -5288,7 +5289,9 @@ void HistoryWidget::windowShown() {
 }
 
 bool HistoryWidget::markingMessagesRead() const {
-	return markingContentsRead() && !session().supportMode();
+	return markingContentsRead()
+		&& !session().supportMode()
+		&& !Core::Ghost::HidesReadReceipts(_history->peer);
 }
 
 bool HistoryWidget::markingContentsRead() const {

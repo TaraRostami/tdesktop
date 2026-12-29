@@ -64,6 +64,7 @@ public:
 	void readInboxOnNewMessage(not_null<HistoryItem*> item);
 	void readClientSideMessage(not_null<HistoryItem*> item);
 	void sendPendingReadInbox(not_null<History*> history);
+	void cancelPendingPrivateReads();
 	void reportDelivery(not_null<HistoryItem*> item);
 
 	struct ShownRead {
@@ -202,7 +203,11 @@ private:
 		}
 	}
 
-	void readInboxTill(not_null<History*> history, MsgId tillId, bool force);
+	void readInboxTill(
+		not_null<History*> history,
+		MsgId tillId,
+		bool force,
+		bool explicitRead = false);
 	void readShownTill(
 		not_null<HistoryItem*> shown,
 		MsgId tillId,

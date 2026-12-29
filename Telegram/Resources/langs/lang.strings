@@ -847,7 +847,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_custom_ghost_enable" = "Enable Ghost Mode";
 "lng_custom_ghost_online" = "Suppress automatic online status";
 "lng_custom_ghost_typing" = "Hide typing status";
-"lng_custom_ghost_about" = "Local to this account on this device. Settings are applied only when Ghost Mode is enabled. This preview does not hide message or voice read receipts, story views, or online status caused by server-side activity. It does not automatically go offline after sending a message.";
+"lng_custom_ghost_read_receipts" = "Hide read receipts (private chats)";
+"lng_custom_ghost_about" = "Local to this account on this device. Private messages remain unread when viewed with read receipts hidden. Mark as read and sending messages work normally. Voice playback, story views and other server-side activity are not hidden by this preview. Other devices can still mark messages as read.";
 "lng_settings_last_seen" = "Last seen & online";
 "lng_settings_calls" = "Calls";
 "lng_settings_calls_peer_to_peer_title" = "Peer-to-peer";

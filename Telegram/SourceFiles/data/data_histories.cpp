@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/random.h"
 #include "base/unixtime.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/ephemeral_messages.h"
 #include "data/components/scheduled_messages.h"
@@ -189,17 +190,17 @@ void Histories::readInbox(not_null<History*> history) {
 		const auto last = history->lastServerMessage();
 		DEBUG_LOG(("Reading: last known, reading till %1."
 			).arg(last ? last->id.bare : 0));
-		readInboxTill(history, last ? last->id : 0);
+		readInboxTill(history, last ? last->id : 0, false, true);
 		return;
 	} else if (history->loadedAtBottom()) {
 		if (const auto lastId = history->maxMsgId()) {
 			DEBUG_LOG(("Reading: loaded at bottom, maxMsgId %1."
 				).arg(lastId.bare));
-			readInboxTill(history, lastId);
+			readInboxTill(history, lastId, false, true);
 			return;
 		} else if (history->loadedAtTop()) {
 			DEBUG_LOG(("Reading: loaded at bottom, loaded at top."));
-			readInboxTill(history, 0);
+			readInboxTill(history, 0, false, true);
 			return;
 		}
 		DEBUG_LOG(("Reading: loaded at bottom, but requesting entry."));
@@ -210,7 +211,7 @@ void Histories::readInbox(not_null<History*> history) {
 		const auto last = history->lastServerMessage();
 		DEBUG_LOG(("Reading: got entry, reading till %1."
 			).arg(last ? last->id.bare : 0));
-		readInboxTill(history, last ? last->id : 0);
+		readInboxTill(history, last ? last->id : 0, false, true);
 	});
 }
 
@@ -260,8 +261,15 @@ void Histories::readInboxTill(not_null<History*> history, MsgId tillId) {
 void Histories::readInboxTill(
 		not_null<History*> history,
 		MsgId tillId,
-		bool force) {
+		bool force,
+		bool explicitRead) {
 	Expects(IsServerMsgId(tillId) || (!tillId && !force));
+
+	const auto hide = Core::Ghost::HidesReadReceipts(history->peer);
+	if (hide && !explicitRead) {
+		return;
+	}
+	force = force || (hide && explicitRead && IsServerMsgId(tillId));
 
 	DEBUG_LOG(("Reading: readInboxTill %1, force %2."
 		).arg(tillId.bare
@@ -669,6 +677,23 @@ void Histories::sendPendingReadInbox(not_null<History*> history) {
 			sendReadRequests();
 		}
 	}
+}
+
+void Histories::cancelPendingPrivateReads() {
+	auto discarded = std::vector<not_null<History*>>();
+	for (auto &[history, state] : _states) {
+		if (state.willReadTill
+			&& Core::Ghost::HidesReadReceipts(history->peer)) {
+			state.willReadTill = 0;
+			state.willReadWhen = 0;
+			discarded.push_back(history);
+		}
+	}
+	for (const auto &history : discarded) {
+		checkEmptyState(history);
+	}
+	_readRequestsTimer.cancel();
+	sendReadRequests();
 }
 
 void Histories::reportDelivery(not_null<HistoryItem*> item) {

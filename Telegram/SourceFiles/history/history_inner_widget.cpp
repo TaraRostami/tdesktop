@@ -1516,7 +1516,7 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			session().data().histories().readInboxTill(readTill);
 		}
 		if (markingAsViewed && !readContents.empty()) {
-			session().api().markContentsRead(readContents);
+			session().api().markContentsRead(readContents, true);
 		}
 		_userpicsCache.clear();
 	});

@@ -1149,7 +1149,9 @@ void BuildGhostSection(SectionBuilder &builder) {
 	builder.addSubsectionTitle({
 		.id = u"privacy/ghost"_q,
 		.title = tr::lng_custom_ghost_title(),
-		.keywords = { u"ghost mode"_q, u"online"_q, u"typing"_q },
+		.keywords = {
+			u"ghost mode"_q, u"online"_q, u"typing"_q, u"read receipts"_q,
+		},
 	});
 
 	const auto add = [&](Setting setting, QString id,
@@ -1159,7 +1161,9 @@ void BuildGhostSection(SectionBuilder &builder) {
 			.title = std::move(title),
 			.st = &st::settingsButtonNoIcon,
 			.toggled = Core::Ghost::Value(session, setting),
-			.keywords = { u"ghost mode"_q, u"online"_q, u"typing"_q },
+			.keywords = {
+				u"ghost mode"_q, u"online"_q, u"typing"_q, u"read receipts"_q,
+			},
 		});
 		if (toggle) {
 			toggle->toggledChanges() | rpl::on_next([=](bool value) {
@@ -1177,6 +1181,9 @@ void BuildGhostSection(SectionBuilder &builder) {
 	add(Setting::HideTyping,
 		u"privacy/ghost_typing"_q,
 		tr::lng_custom_ghost_typing());
+	add(Setting::HideReadReceipts,
+		u"privacy/ghost_read_receipts"_q,
+		tr::lng_custom_ghost_read_receipts());
 	builder.addSkip();
 	builder.addDividerText(tr::lng_custom_ghost_about());
 	builder.addDivider();

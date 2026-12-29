@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+class PeerData;
+
 namespace Main {
 class Session;
 } // namespace Main
@@ -17,6 +19,7 @@ enum class Setting {
 	Enabled,
 	HideOnline,
 	HideTyping,
+	HideReadReceipts,
 };
 
 [[nodiscard]] bool Get(not_null<Main::Session*> session, Setting setting);
@@ -27,5 +30,7 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value);
 
 [[nodiscard]] bool HidesOnline(not_null<Main::Session*> session);
 [[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
+[[nodiscard]] bool HidesReadReceipts(not_null<Main::Session*> session);
+[[nodiscard]] bool HidesReadReceipts(not_null<PeerData*> peer);
 
 } // namespace Core::Ghost

@@ -57,6 +57,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/sticker_set_box.h"
 #include "chat_helpers/message_field.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "core/core_cloud_password.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
@@ -1591,14 +1592,17 @@ void ApiWrap::migrateFail(not_null<PeerData*> peer, const QString &error) {
 }
 
 void ApiWrap::markContentsRead(
-		const base::flat_set<not_null<HistoryItem*>> &items) {
+		const base::flat_set<not_null<HistoryItem*>> &items,
+		bool automatic) {
 	auto markedIds = QVector<MTPint>();
 	auto channelMarkedIds = base::flat_map<
 		not_null<ChannelData*>,
 		QVector<MTPint>>();
 	markedIds.reserve(items.size());
 	for (const auto &item : items) {
-		if (!item->markContentsRead(true) || !item->isRegular()) {
+		if ((automatic && Core::Ghost::HidesReadReceipts(item->history()->peer))
+			|| !item->markContentsRead(true)
+			|| !item->isRegular()) {
 			continue;
 		}
 		if (const auto channel = item->history()->peer->asChannel()) {
@@ -1622,8 +1626,12 @@ void ApiWrap::markContentsRead(
 	}
 }
 
-void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
-	if (!item->markContentsRead(true) || !item->isRegular()) {
+void ApiWrap::markContentsRead(
+		not_null<HistoryItem*> item,
+		bool automatic) {
+	if ((automatic && Core::Ghost::HidesReadReceipts(item->history()->peer))
+		|| !item->markContentsRead(true)
+		|| !item->isRegular()) {
 		return;
 	}
 	const auto ids = MTP_vector<MTPint>(1, MTP_int(item->id));
