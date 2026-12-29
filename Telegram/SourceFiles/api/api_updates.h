@@ -46,6 +46,7 @@ public:
 
 	void updateOnline(crl::time lastNonIdleTime = 0);
 	void observeOwnStatus(const MTPUserStatus &status);
+	void notePresenceActivity();
 	void refreshAutoOffline();
 	[[nodiscard]] bool isIdle() const;
 	[[nodiscard]] rpl::producer<bool> isIdleValue() const;
@@ -104,8 +105,10 @@ private:
 		const MTPupdates_ChannelDifference &result);
 
 	void updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline);
+	[[nodiscard]] bool hasGhostPresence() const;
 	[[nodiscard]] bool canAutoOffline() const;
-	void sendAutoOffline();
+	void sendGhostOffline(bool lifecycle = false);
+	void ghostOfflineFinished(uint64 revision, bool success);
 	void sendPing();
 	void getDifferenceByPts();
 	void getDifferenceAfterFail();
@@ -190,7 +193,13 @@ private:
 	base::Timer _autoOfflineTimer;
 	TimeId _observedOnlineTill = 0;
 	TimeId _handledOnlineTill = 0;
+	crl::time _localPresenceUntil = 0;
 	crl::time _nextAutoOfflineAt = 0;
+	uint64 _presenceRevision = 0;
+	uint64 _lifecycleOfflineRevision = 0;
+	int _ghostOfflineAttempts = 0;
+	mtpRequestId _ghostOfflineRequest = 0;
+	bool _quitGhostOfflineAttempted = false;
 
 	PtsWaiter _ptsWaiter;
 	std::optional<

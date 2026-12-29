@@ -89,6 +89,9 @@ namespace {
 
 constexpr auto kChannelGetDifferenceLimit = 100;
 constexpr auto kAutoOfflineCooldown = crl::time(10 * 1000);
+// Bound local action evidence; this is not an assertion about server expiry.
+constexpr auto kGhostPresenceEvidenceLifetime = crl::time(5 * 60 * 1000);
+constexpr auto kGhostOfflineMaxAttempts = 2;
 
 // 1s wait after show channel history before sending getChannelDifference.
 constexpr auto kWaitForChannelGetDifference = crl::time(1000);
@@ -265,7 +268,7 @@ Updates::Updates(not_null<Main::Session*> session)
 : _session(session)
 , _noUpdatesTimer([=] { sendPing(); })
 , _onlineTimer([=] { updateOnline(); })
-, _autoOfflineTimer([=] { sendAutoOffline(); })
+, _autoOfflineTimer([=] { sendGhostOffline(); })
 , _ptsWaiter(this)
 , _byPtsTimer([=] { getDifferenceByPts(); })
 , _bySeqTimer([=] { getDifference(); })
@@ -1121,7 +1124,12 @@ void Updates::updateOnline(crl::time lastNonIdleTime) {
 
 void Updates::observeOwnStatus(const MTPUserStatus &status) {
 	if (status.type() == mtpc_userStatusOnline) {
-		_observedOnlineTill = status.c_userStatusOnline().vexpires().v;
+		const auto expires = status.c_userStatusOnline().vexpires().v;
+		if (_observedOnlineTill != expires) {
+			_observedOnlineTill = expires;
+			++_presenceRevision;
+			_ghostOfflineAttempts = 0;
+		}
 	} else {
 		_observedOnlineTill = 0;
 		_handledOnlineTill = 0;
@@ -1129,14 +1137,46 @@ void Updates::observeOwnStatus(const MTPUserStatus &status) {
 	refreshAutoOffline();
 }
 
+void Updates::notePresenceActivity() {
+	if (!Core::Ghost::HidesOnline(_session)) {
+		return;
+	}
+	// A successful local action may change server presence without a self update.
+	_localPresenceUntil = crl::now() + kGhostPresenceEvidenceLifetime;
+	++_presenceRevision;
+	_ghostOfflineAttempts = 0;
+	if (Core::Quitting()) {
+		crl::on_main(&session(), [] {
+			Core::App().quitPreventFinished();
+		});
+	} else {
+		refreshAutoOffline();
+	}
+}
+
+bool Updates::hasGhostPresence() const {
+	return Core::Ghost::HidesOnline(_session)
+		&& ((_localPresenceUntil > crl::now())
+			|| (Core::Ghost::AutoOfflineEnabled(_session)
+				&& (_observedOnlineTill > base::unixtime::now())
+				&& (_observedOnlineTill != _handledOnlineTill)));
+}
+
 bool Updates::canAutoOffline() const {
 	return !Core::Quitting()
-		&& Core::Ghost::AutoOfflineEnabled(_session)
-		&& (_observedOnlineTill > base::unixtime::now())
-		&& (_observedOnlineTill != _handledOnlineTill);
+		&& !_ghostOfflineRequest
+		&& (_ghostOfflineAttempts < kGhostOfflineMaxAttempts)
+		&& hasGhostPresence()
+		&& (Core::Ghost::AutoOfflineEnabled(_session) || !_lastWasActive);
 }
 
 void Updates::refreshAutoOffline() {
+	if (!Core::Ghost::HidesOnline(_session)) {
+		api().request(base::take(_ghostOfflineRequest)).cancel();
+		_localPresenceUntil = 0;
+		_ghostOfflineAttempts = 0;
+		_nextAutoOfflineAt = 0;
+	}
 	if (!canAutoOffline()) {
 		_autoOfflineTimer.cancel();
 		return;
@@ -1150,21 +1190,51 @@ void Updates::refreshAutoOffline() {
 	}
 }
 
-void Updates::sendAutoOffline() {
-	if (!canAutoOffline()) {
+void Updates::sendGhostOffline(bool lifecycle) {
+	if (_ghostOfflineRequest || !hasGhostPresence()) {
 		return;
 	}
-	const auto now = crl::now();
-	if (now < _nextAutoOfflineAt) {
+	if (!lifecycle && (!canAutoOffline() || crl::now() < _nextAutoOfflineAt)) {
 		refreshAutoOffline();
 		return;
 	}
-	_handledOnlineTill = _observedOnlineTill;
-	_nextAutoOfflineAt = now + kAutoOfflineCooldown;
+	if (Core::Quitting()) {
+		if (_quitGhostOfflineAttempted) {
+			return;
+		}
+		_quitGhostOfflineAttempted = true;
+	} else if (_ghostOfflineAttempts >= kGhostOfflineMaxAttempts
+		&& (!lifecycle || _lifecycleOfflineRevision == _presenceRevision)) {
+		return;
+	}
+	if (lifecycle) {
+		_lifecycleOfflineRevision = _presenceRevision;
+	}
+	_autoOfflineTimer.cancel();
+	++_ghostOfflineAttempts;
+	_nextAutoOfflineAt = crl::now() + kAutoOfflineCooldown;
+	const auto revision = _presenceRevision;
 	api().request(base::take(_onlineRequest)).cancel();
-	_onlineRequest = api().request(MTPaccount_UpdateStatus(
+	_ghostOfflineRequest = api().request(MTPaccount_UpdateStatus(
 		MTP_bool(true)
-	)).send();
+	)).done([=](const MTPBool &result) {
+		ghostOfflineFinished(revision, mtpIsTrue(result));
+	}).fail([=] {
+		ghostOfflineFinished(revision, false);
+	}).send();
+}
+
+void Updates::ghostOfflineFinished(uint64 revision, bool success) {
+	_ghostOfflineRequest = 0;
+	if (success && revision == _presenceRevision) {
+		_localPresenceUntil = 0;
+		_handledOnlineTill = _observedOnlineTill;
+	}
+	if (Core::Quitting()) {
+		Core::App().quitPreventFinished();
+	} else {
+		refreshAutoOffline();
+	}
 }
 
 bool Updates::isIdle() const {
@@ -1203,6 +1273,9 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 		}
 	}
 	const auto ghost = Core::Ghost::HidesOnline(_session);
+	if (!ghost) {
+		refreshAutoOffline();
+	}
 	const auto isOnline = isActive && !ghost;
 	const auto becameInactive = _lastWasActive && !isActive;
 	const auto wasOnline = _lastWasOnline;
@@ -1215,12 +1288,11 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 
 		_lastWasOnline = isOnline;
 		_lastSetOnline = ms;
-		if (!isOnline && Core::Ghost::AutoOfflineEnabled(_session)) {
-			_handledOnlineTill = _observedOnlineTill;
-			_nextAutoOfflineAt = ms + kAutoOfflineCooldown;
-			_autoOfflineTimer.cancel();
-		}
-		if (!Core::Quitting()) {
+		if (ghost && !isOnline) {
+			// Enabling Hide Online while normally online is a known transition.
+			notePresenceActivity();
+			sendGhostOffline(true);
+		} else if (!Core::Quitting()) {
 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
 				MTP_bool(!isOnline)
 			)).send();
@@ -1234,20 +1306,21 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 			}).send();
 		}
 
-		const auto self = session().user();
-		const auto onlineFor = (config.onlineUpdatePeriod / 1000);
-		self->updateLastseen(Data::LastseenStatus::OnlineTill(
-			base::unixtime::now() + (isOnline ? onlineFor : -1)));
-		session().changes().peerUpdated(
-			self,
-			Data::PeerUpdate::Flag::OnlineStatus);
-		if (!isOnline) { // Went offline, so we need to save message draft to the cloud.
-			if (!ghost || !isActive) {
+		if (!ghost) {
+			const auto self = session().user();
+			const auto onlineFor = (config.onlineUpdatePeriod / 1000);
+			self->updateLastseen(Data::LastseenStatus::OnlineTill(
+				base::unixtime::now() + (isOnline ? onlineFor : -1)));
+			session().changes().peerUpdated(
+				self,
+				Data::PeerUpdate::Flag::OnlineStatus);
+			if (!isOnline) {
 				api().saveCurrentDraftToCloud();
+				session().data().maybeStopWatchForOffline(self);
 			}
-			session().data().maybeStopWatchForOffline(self);
+		} else if (!isActive) {
+			api().saveCurrentDraftToCloud();
 		}
-
 		_lastSetOnline = ms;
 	} else if (isOnline) {
 		updateIn = std::min(
@@ -1257,7 +1330,9 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	}
 	if (ghost && becameInactive && !wasOnline) {
 		api().saveCurrentDraftToCloud();
+		sendGhostOffline(true);
 	}
+	refreshAutoOffline();
 	_onlineTimer.callOnce(updateIn);
 }
 
@@ -1284,6 +1359,20 @@ crl::time Updates::lastSetOnline() const {
 }
 
 bool Updates::isQuitPrevent() {
+	if (Core::Ghost::HidesOnline(_session)) {
+		_autoOfflineTimer.cancel();
+		// Let known sends finish first so an offline RPC is not overtaken.
+		if (session().data().histories().hasPendingPresenceRequests()) {
+			return true;
+		}
+		if (_ghostOfflineRequest) {
+			return true;
+		}
+		if (hasGhostPresence() && !_quitGhostOfflineAttempted) {
+			sendGhostOffline(true);
+			return _ghostOfflineRequest != 0;
+		}
+	}
 	if (!_lastWasOnline) {
 		return false;
 	}

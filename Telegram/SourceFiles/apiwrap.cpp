@@ -1637,6 +1637,7 @@ void ApiWrap::markContentsRead(
 			MTP_vector<MTPint>(markedIds)
 		)).done([=](const MTPmessages_AffectedMessages &result) {
 			applyAffectedMessages(result);
+			_session->updates().notePresenceActivity();
 		}).send();
 	}
 	for (const auto &channelIds : channelMarkedIds) {
@@ -1666,6 +1667,7 @@ void ApiWrap::markContentsRead(
 			ids
 		)).done([=](const MTPmessages_AffectedMessages &result) {
 			applyAffectedMessages(result);
+			_session->updates().notePresenceActivity();
 		}).send();
 	}
 }

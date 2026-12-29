@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_histories.h"
 
 #include "api/api_text_entities.h"
+#include "api/api_updates.h"
 #include "apiwrap.h"
 #include "base/random.h"
 #include "base/unixtime.h"
@@ -181,6 +182,7 @@ void Histories::unloadAll() {
 }
 
 void Histories::clearAll() {
+	_discardedPrivateReads.clear();
 	_map.clear();
 }
 
@@ -269,7 +271,12 @@ void Histories::readInboxTill(
 	if (hide && !explicitRead) {
 		return;
 	}
-	force = force || (hide && explicitRead && IsServerMsgId(tillId));
+	const auto discarded = _discardedPrivateReads.find(history);
+	const auto recoverDiscardedRead = explicitRead
+		&& IsServerMsgId(tillId)
+		&& (discarded != end(_discardedPrivateReads));
+	force = force || recoverDiscardedRead
+		|| (hide && explicitRead && IsServerMsgId(tillId));
 
 	DEBUG_LOG(("Reading: readInboxTill %1, force %2."
 		).arg(tillId.bare
@@ -316,6 +323,7 @@ void Histories::readInboxTill(
 		}
 		return;
 	} else if (!needsRequest
+		&& !recoverDiscardedRead
 		&& (!maybeState || !maybeState->willReadTill)) {
 		return;
 	}
@@ -684,6 +692,8 @@ void Histories::cancelPendingPrivateReads() {
 	for (auto &[history, state] : _states) {
 		if (state.willReadTill
 			&& Core::Ghost::HidesReadReceipts(history->peer)) {
+			auto &till = _discardedPrivateReads[history];
+			till = std::max(till, state.willReadTill);
 			state.willReadTill = 0;
 			state.willReadWhen = 0;
 			discarded.push_back(history);
@@ -694,6 +704,15 @@ void Histories::cancelPendingPrivateReads() {
 	}
 	_readRequestsTimer.cancel();
 	sendReadRequests();
+}
+
+bool Histories::hasPendingPresenceRequests() const {
+	return ranges::any_of(_states, [](const auto &entry) {
+		return ranges::any_of(entry.second.sent, [](const auto &request) {
+			return request.second.type == RequestType::Send
+				|| request.second.type == RequestType::ReadInbox;
+		});
+	});
 }
 
 void Histories::reportDelivery(not_null<HistoryItem*> item) {
@@ -815,6 +834,12 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
 				MTP_int(tillId)
 			)).done([=](const MTPmessages_AffectedMessages &result) {
 				session().api().applyAffectedMessages(history->peer, result);
+				const auto discarded = _discardedPrivateReads.find(history);
+				if (discarded != end(_discardedPrivateReads)
+					&& discarded->second <= tillId) {
+					_discardedPrivateReads.erase(discarded);
+				}
+				session().updates().notePresenceActivity();
 				finished();
 			}).fail([=] {
 				finished();
@@ -1242,6 +1267,7 @@ int Histories::sendPreparedMessage(
 					const MTPUpdates &result,
 					const MTP::Response &response) {
 				api->applyUpdates(result, randomId);
+				session->updates().notePresenceActivity();
 				done(result, response);
 				finish();
 			}).fail([=](
@@ -1411,7 +1437,15 @@ void Histories::finishSentRequest(
 	const auto i = state->sent.find(id);
 	if (i != end(state->sent)) {
 		session().api().request(i->second.id).cancel();
+		const auto presenceRequest = (i->second.type == RequestType::Send)
+			|| (i->second.type == RequestType::ReadInbox);
 		state->sent.erase(i);
+		if (presenceRequest && Core::Quitting()
+			&& Core::Ghost::HidesOnline(&session())) {
+			crl::on_main(&session(), [] {
+				Core::App().quitPreventFinished();
+			});
+		}
 	}
 	if (!state->postponed.empty() && !postponeHistoryRequest(*state)) {
 		for (auto &[id, postponed] : base::take(state->postponed)) {
