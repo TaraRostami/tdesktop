@@ -770,6 +770,8 @@ PRIVATE
     core/control/folders_control.h
     core/core_cloud_password.cpp
     core/core_cloud_password.h
+    core/core_ghost_settings.cpp
+    core/core_ghost_settings.h
     core/core_screenshot_protection.cpp
     core/core_screenshot_protection.h
     core/core_settings.cpp

@@ -63,9 +63,13 @@ public:
 	void readInbox(not_null<History*> history);
 	void readInboxTill(not_null<HistoryItem*> item);
 	void readInboxTill(not_null<History*> history, MsgId tillId);
+	// Explicit user action with a fixed read boundary (e.g. deferred Mark as Read).
+	void readInboxTillExplicit(not_null<History*> history, MsgId tillId);
 	void readInboxOnNewMessage(not_null<HistoryItem*> item);
 	void readClientSideMessage(not_null<HistoryItem*> item);
 	void sendPendingReadInbox(not_null<History*> history);
+	void cancelPendingPrivateReads();
+	[[nodiscard]] bool hasPendingPresenceRequests() const;
 	void reportDelivery(not_null<HistoryItem*> item);
 
 	struct ShownRead {
@@ -209,7 +213,11 @@ private:
 		}
 	}
 
-	void readInboxTill(not_null<History*> history, MsgId tillId, bool force);
+	void readInboxTill(
+		not_null<History*> history,
+		MsgId tillId,
+		bool force,
+		bool explicitRead = false);
 	void readShownTill(
 		not_null<HistoryItem*> shown,
 		MsgId tillId,
@@ -244,6 +252,7 @@ private:
 
 	std::unordered_map<PeerId, std::unique_ptr<History>> _map;
 	base::flat_map<not_null<History*>, State> _states;
+	base::flat_map<not_null<History*>, MsgId> _discardedPrivateReads;
 	base::flat_map<int, not_null<History*>> _historyByRequest;
 	int _requestAutoincrement = 0;
 	base::Timer _readRequestsTimer;

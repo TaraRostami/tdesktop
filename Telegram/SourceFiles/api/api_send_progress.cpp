@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "apiwrap.h"
 #include "base/unixtime.h"
+#include "core/core_ghost_settings.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
 #include "data/data_user.h"
@@ -22,6 +23,21 @@ constexpr auto kCancelTypingActionTimeout = crl::time(5000);
 constexpr auto kSendMySpeakingInterval = 3 * crl::time(1000);
 constexpr auto kSendMyTypingInterval = 5 * crl::time(1000);
 constexpr auto kSendTypingsToOfflineFor = TimeId(30);
+
+[[nodiscard]] bool IsRecordingOrUploading(SendProgressType type) {
+	using Type = SendProgressType;
+	switch (type) {
+	case Type::RecordVideo:
+	case Type::RecordVoice:
+	case Type::RecordRound:
+	case Type::UploadVideo:
+	case Type::UploadVoice:
+	case Type::UploadRound:
+	case Type::UploadPhoto:
+	case Type::UploadFile: return true;
+	default: return false;
+	}
+}
 
 } // namespace
 
@@ -52,6 +68,44 @@ void SendProgressManager::cancelTyping(not_null<History*> history) {
 	cancel(history, SendProgressType::Typing);
 }
 
+void SendProgressManager::cancelPendingTyping() {
+	_stopTypingTimer.cancel();
+	_stopTypingHistory = nullptr;
+	for (auto i = _requests.begin(); i != _requests.end();) {
+		if (i->first.type == SendProgressType::Typing) {
+			_session->api().request(i->second).cancel();
+			i = _requests.erase(i);
+		} else {
+			++i;
+		}
+	}
+	for (auto i = _updated.begin(); i != _updated.end();) {
+		if (i->first.type == SendProgressType::Typing) {
+			i = _updated.erase(i);
+		} else {
+			++i;
+		}
+	}
+}
+
+void SendProgressManager::cancelPendingRecordingUpload() {
+	for (auto i = _requests.begin(); i != _requests.end();) {
+		if (IsRecordingOrUploading(i->first.type)) {
+			_session->api().request(i->second).cancel();
+			i = _requests.erase(i);
+		} else {
+			++i;
+		}
+	}
+	for (auto i = _updated.begin(); i != _updated.end();) {
+		if (IsRecordingOrUploading(i->first.type)) {
+			i = _updated.erase(i);
+		} else {
+			++i;
+		}
+	}
+}
+
 void SendProgressManager::update(
 		not_null<History*> history,
 		SendProgressType type,
@@ -64,6 +118,13 @@ void SendProgressManager::update(
 		MsgId topMsgId,
 		SendProgressType type,
 		int progress) {
+	if ((type == SendProgressType::Typing
+			&& Core::Ghost::HidesTyping(_session))
+		|| (IsRecordingOrUploading(type)
+			&& Core::Ghost::HidesRecordingUpload(_session))) {
+		cancel(history, topMsgId, type);
+		return;
+	}
 	const auto peer = history->peer;
 	if (peer->isSelf()
 		|| (peer->isChannel()

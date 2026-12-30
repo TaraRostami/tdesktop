@@ -854,6 +854,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_connection_type" = "Connection type";
 "lng_settings_downloading_update" = "Downloading update {progress}...";
 "lng_settings_privacy_title" = "Privacy";
+"lng_custom_ghost_title" = "Ghost Mode";
+"lng_custom_ghost_enable" = "Enable Ghost Mode";
+"lng_custom_ghost_online" = "Suppress automatic online status";
+"lng_custom_ghost_typing" = "Hide typing status";
+"lng_custom_ghost_recording_upload" = "Hide recording & upload status";
+"lng_custom_ghost_read_receipts" = "Hide read receipts (private chats)";
+"lng_custom_ghost_voice_playback" = "Hide voice playback receipts";
+"lng_custom_ghost_story_views" = "Hide story views";
+"lng_custom_ghost_auto_offline" = "Automatically return offline";
 "lng_settings_last_seen" = "Last seen & online";
 "lng_settings_calls" = "Calls";
 "lng_settings_calls_peer_to_peer_title" = "Peer-to-peer";

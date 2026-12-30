@@ -280,8 +280,11 @@ public:
 		Fn<void(const QString &)> fail = nullptr);
 
 	void markContentsRead(
-		const base::flat_set<not_null<HistoryItem*>> &items);
-	void markContentsRead(not_null<HistoryItem*> item);
+		const base::flat_set<not_null<HistoryItem*>> &items,
+		bool automatic = false);
+	void markContentsRead(
+		not_null<HistoryItem*> item,
+		bool automatic = false);
 
 	void deleteAllFromParticipant(
 		not_null<ChannelData*> channel,

@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/click_handler_types.h"
 #include "core/core_cloud_password.h"
+#include "core/core_ghost_settings.h"
 #include "core/core_settings.h"
 #include "core/update_checker.h"
 #include "data/components/passkeys.h"
@@ -1140,6 +1141,82 @@ void BuildConfirmationExtensions(SectionBuilder &builder) {
 	builder.addDividerText(tr::lng_settings_edit_extensions_about());
 }
 
+void BuildGhostSection(SectionBuilder &builder) {
+	using Setting = Core::Ghost::Setting;
+	const auto session = builder.session();
+
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"privacy/ghost"_q,
+		.title = tr::lng_custom_ghost_title(),
+		.keywords = {
+			u"ghost mode"_q, u"online"_q, u"typing"_q,
+			u"read receipts"_q, u"voice"_q, u"stories"_q,
+			u"recording"_q, u"upload"_q,
+		},
+	});
+
+	const auto toggle = builder.addButton({
+		.id = u"privacy/ghost_enable"_q,
+		.title = tr::lng_custom_ghost_enable(),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = Core::Ghost::Value(session, Setting::Enabled),
+		.keywords = { u"ghost mode"_q },
+	});
+	if (toggle) {
+		toggle->toggledChanges() | rpl::on_next([=](bool value) {
+			Core::Ghost::Set(session, Setting::Enabled, value);
+		}, toggle->lifetime());
+	}
+
+	const auto add = [&](Setting setting, QString id,
+			rpl::producer<QString> title) {
+		const auto checkbox = builder.addCheckbox({
+			.id = std::move(id),
+			.title = std::move(title),
+			.checked = Core::Ghost::Get(session, setting),
+			.keywords = {
+				u"ghost mode"_q, u"online"_q, u"typing"_q,
+				u"read receipts"_q, u"voice"_q, u"stories"_q,
+			},
+		});
+		if (checkbox) {
+			Core::Ghost::Value(session, setting) | rpl::on_next(
+				[=](bool value) { checkbox->setChecked(value); },
+				checkbox->lifetime());
+			checkbox->checkedChanges() | rpl::on_next([=](bool value) {
+				Core::Ghost::Set(session, setting, value);
+			}, checkbox->lifetime());
+		}
+	};
+
+	builder.scope([&] {
+		add(Setting::HideOnline,
+			u"privacy/ghost_online"_q,
+			tr::lng_custom_ghost_online());
+		add(Setting::HideTyping,
+			u"privacy/ghost_typing"_q,
+			tr::lng_custom_ghost_typing());
+		add(Setting::HideRecordingUpload,
+			u"privacy/ghost_recording_upload"_q,
+			tr::lng_custom_ghost_recording_upload());
+		add(Setting::HideReadReceipts,
+			u"privacy/ghost_read_receipts"_q,
+			tr::lng_custom_ghost_read_receipts());
+		add(Setting::HideVoicePlaybackReceipts,
+			u"privacy/ghost_voice_playback"_q,
+			tr::lng_custom_ghost_voice_playback());
+		add(Setting::HideStoryViews,
+			u"privacy/ghost_story_views"_q,
+			tr::lng_custom_ghost_story_views());
+		add(Setting::AutoOffline,
+			u"privacy/ghost_auto_offline"_q,
+			tr::lng_custom_ghost_auto_offline());
+		builder.addSkip();
+	}, Core::Ghost::Value(session, Setting::Enabled));
+	builder.addDivider();
+}
+
 void BuildPrivacySecuritySectionContent(SectionBuilder &builder) {
 	auto updateOnTick = rpl::single(
 	) | rpl::then(base::timer_each(kUpdateTimeout));
@@ -1149,6 +1226,7 @@ void BuildPrivacySecuritySectionContent(SectionBuilder &builder) {
 
 	BuildSecuritySection(builder, trigger());
 	BuildPrivacySection(builder);
+	BuildGhostSection(builder);
 	BuildArchiveAndMuteSection(builder);
 	BuildBotsAndWebsitesSection(builder);
 	BuildConfirmationExtensions(builder);

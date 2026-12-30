@@ -130,7 +130,7 @@ const style::font &SwipeActionFont(
 			tr::marked),
 		.commit = [=] {
 			if (history->pendingReadTill() == till) {
-				history->owner().histories().readInboxTill(history, till);
+				history->owner().histories().readInboxTillExplicit(history, till);
 				clear();
 			}
 		},

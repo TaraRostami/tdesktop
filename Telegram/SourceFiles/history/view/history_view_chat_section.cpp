@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/message_field.h"
 #include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "core/click_handler_types.h"
 #include "core/mime_type.h"
 #include "core/shortcuts.h"
@@ -5807,7 +5808,8 @@ void ChatWidget::listItemsAddedToEnd(
 		return;
 	}
 	_inner->clearUnreadBar();
-	if (!_inner->markingMessagesRead()) {
+	if (!_inner->markingMessagesRead()
+		|| Core::Ghost::HidesReadReceipts(_history->peer)) {
 		// The unread count grows only after this slice update.
 		crl::on_main(this, [=] { _inner->checkUnreadBarCreation(); });
 		return;
@@ -5815,7 +5817,7 @@ void ChatWidget::listItemsAddedToEnd(
 		return;
 	}
 	if (readTill->isUnreadMention() && !readTill->isUnreadMedia()) {
-		session().api().markContentsRead(readTill);
+		session().api().markContentsRead(readTill, true);
 	}
 	if (_replies || _sublist) {
 		readTill->markClientSideAsRead();
@@ -5827,7 +5829,7 @@ void ChatWidget::listItemsAddedToEnd(
 
 void ChatWidget::listMarkContentsRead(
 		const base::flat_set<not_null<HistoryItem*>> &items) {
-	session().api().markContentsRead(items);
+	session().api().markContentsRead(items, true);
 }
 
 bool ChatWidget::listAllowsReadEffect(not_null<const Element*>) {
@@ -5837,6 +5839,9 @@ bool ChatWidget::listAllowsReadEffect(not_null<const Element*>) {
 MessagesBarData ChatWidget::listMessagesBar(
 		const std::vector<not_null<Element*>> &elements,
 		bool markLastAsRead) {
+	if (Core::Ghost::HidesReadReceipts(_history->peer)) {
+		markLastAsRead = false;
+	}
 	if (elements.empty()
 		|| (_sublist && !_sublist->parentChat())
 		|| (_newsHeld && !markLastAsRead)) {
@@ -5905,7 +5910,7 @@ MessagesBarData ChatWidget::listMessagesBar(
 				|| (_replies && !item->replyToId()))) {
 			if (markLastAsRead) {
 				if (item->isUnreadMention() && !item->isUnreadMedia()) {
-					session().api().markContentsRead(item);
+					session().api().markContentsRead(item, true);
 				}
 				item->markClientSideAsRead();
 			}
@@ -5922,7 +5927,7 @@ MessagesBarData ChatWidget::listMessagesBar(
 		}
 		if (markLastAsRead) {
 			if (item->isUnreadMention() && !item->isUnreadMedia()) {
-				session().api().markContentsRead(item);
+				session().api().markContentsRead(item, true);
 			}
 			listMarkReadTill(item);
 			continue;

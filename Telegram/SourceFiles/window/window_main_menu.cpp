@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "calls/calls_box_controller.h"
 #include "calls/calls_instance.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "core/click_handler_types.h"
 #include "core/update_channel.h"
 #include "data/data_changes.h"
@@ -820,6 +821,14 @@ void MainMenu::setupMenu() {
 	)->setClickedCallback([=] {
 		controller->showSettings();
 	});
+
+	const auto ghostToggle = addAction(
+		tr::lng_custom_ghost_title(),
+		{ &st::menuIconStealth }
+	)->toggleOn(Core::Ghost::GlobalEnabledValue());
+	ghostToggle->toggledChanges() | rpl::on_next([](bool enabled) {
+		Core::Ghost::SetGlobalEnabled(enabled);
+	}, ghostToggle->lifetime());
 
 	_nightThemeToggle = addAction(
 		tr::lng_menu_night_mode(),

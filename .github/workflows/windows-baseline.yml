@@ -1,66 +1,45 @@
-name: Windows.
+# Derived from Telegram Desktop v7.6.0 .github/workflows/win.yml.
+# Manual Windows x64 build. Test API for development only; personal API requires a private repository.
+# Dependency caches are saved before the application build and MSBuild concurrency is capped.
+name: Windows x64 - Debug
 
 on:
-  push:
-    # Pushes to the canary or private-ci branches run their own workflows.
-    branches-ignore:
-      - public-canary
-      - private-canary
-      - 'private-ci/**'
-      - 'private-ci-*'
-      - 'win7-gate-*'
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '!docs/building-win*.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
-      - '.github/**'
-      - '!.github/workflows/win.yml'
-      - 'lib/xdg/**'
-      - 'snap/**'
-      - 'Telegram/build/docker/**'
-      - 'Telegram/Resources/uwp/**'
-      - 'Telegram/SourceFiles/platform/linux/**'
-      - 'Telegram/SourceFiles/platform/mac/**'
-      - 'Telegram/Telegram/**'
-      - 'Telegram/configure.sh'
-      - 'Telegram/Telegram.plist'
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '!docs/building-win*.md'
-      - 'changelog.txt'
-      - 'LEGAL'
-      - 'LICENSE'
-      - '.github/**'
-      - '!.github/workflows/win.yml'
-      - 'lib/xdg/**'
-      - 'snap/**'
-      - 'Telegram/build/docker/**'
-      - 'Telegram/Resources/uwp/**'
-      - 'Telegram/SourceFiles/platform/linux/**'
-      - 'Telegram/SourceFiles/platform/mac/**'
-      - 'Telegram/Telegram/**'
-      - 'Telegram/configure.sh'
-      - 'Telegram/Telegram.plist'
+  workflow_dispatch:
+    inputs:
+      api_mode:
+        description: API credentials (test is for development only)
+        type: choice
+        options:
+          - test
+          - personal
+        default: test
+        required: true
+      dependencies_only:
+        description: Prepare and save dependency caches without building Telegram.exe
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-baseline-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
 
   windows:
-    name: Windows
-    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || ((github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/nightly') && 'depot-windows-latest-16' || 'windows-latest') }}
+    name: Windows x64 (Debug)
+    runs-on: windows-latest
+    timeout-minutes: 360
 
     strategy:
       matrix:
-        arch: [x64_x86, x64, arm64]
-        generator: ["", "Ninja Multi-Config"]
+        arch: [x64]
+        generator: [""]
 
     env:
-      UPLOAD_ARTIFACT: "true"
-      ONLY_CACHE: "false"
       PREPARE_PATH: "Telegram/build/prepare/prepare.py"
 
     defaults:
@@ -68,6 +47,33 @@ jobs:
         shell: cmd
 
     steps:
+      - name: Validate API configuration before expensive build steps.
+        if: ${{ !inputs.dependencies_only }}
+        shell: pwsh
+        env:
+          API_MODE: ${{ inputs.api_mode }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          TDESKTOP_API_ID: ${{ inputs.api_mode == 'personal' && secrets.TDESKTOP_API_ID || '' }}
+          TDESKTOP_API_HASH: ${{ inputs.api_mode == 'personal' && secrets.TDESKTOP_API_HASH || '' }}
+        run: |
+          if ($env:API_MODE -eq 'test') {
+            Write-Host 'Test credentials selected. For development/testing only.'
+            exit 0
+          }
+          if ($env:API_MODE -ne 'personal') { throw 'Unrecognized API mode.' }
+          if ($env:REPOSITORY_PRIVATE -ne 'true') {
+            throw 'Personal API builds require a private repository: the executable contains the API credentials.'
+          }
+          $apiId = 0
+          if ($env:TDESKTOP_API_ID -notmatch '^[1-9][0-9]*$' -or
+              -not [int]::TryParse($env:TDESKTOP_API_ID, [ref]$apiId) -or $apiId -le 0) {
+            throw 'Set the TDESKTOP_API_ID repository secret to a valid positive integer.'
+          }
+          if ($env:TDESKTOP_API_HASH -notmatch '^[0-9a-fA-F]{32}$') {
+            throw 'Set the TDESKTOP_API_HASH repository secret to the 32-character hexadecimal API hash.'
+          }
+          Write-Host 'Personal API credentials validated (values hidden).'
+
       - name: Clean up preinstalled software.
         shell: pwsh
         run: |
@@ -94,9 +100,10 @@ jobs:
         run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> $GITHUB_ENV
 
       - name: Clone.
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
+          persist-credentials: false
           path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
 
       - name: First set up.
@@ -105,6 +112,16 @@ jobs:
           DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
           SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
           echo "SDK=$SDK" >> $GITHUB_ENV
+
+          # Derive the artifact version from the checked-out source, not a fixed tag.
+          VERSION_FILE="$TBUILD/$REPO_NAME/Telegram/build/version"
+          APP_VERSION="$(awk '$1 == "AppVersionStr" { sub(/\r$/, "", $2); print $2 }' "$VERSION_FILE")"
+          if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Missing or invalid AppVersionStr in Telegram/build/version."
+            exit 1
+          fi
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "Telegram source version: $APP_VERSION"
 
           sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
 
@@ -116,21 +133,7 @@ jobs:
           git config --global user.email "you@example.com"
           git config --global user.name "Sample"
 
-      - name: Install VS 2026 Build Tools.
-        if: matrix.arch == 'arm64'
-        shell: pwsh
-        run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
-          Invoke-WebRequest -Uri https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile $exe
-          $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList `
-            '--quiet','--wait','--norestart','--nocache', `
-            '--add','Microsoft.VisualStudio.Workload.VCTools', `
-            '--add','Microsoft.VisualStudio.Component.VC.Tools.ARM64', `
-            '--add','Microsoft.VisualStudio.Component.VC.ATL.ARM64'
-          Remove-Item $exe -Force -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
-
-      - uses: Eden-CI/msvc-dev-cmd@master
+      - uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223 # known-good revision
         name: Native Tools Command Prompt.
         with:
           arch: ${{ matrix.arch }}
@@ -144,7 +147,7 @@ jobs:
 
       - name: ThirdParty cache.
         id: cache-third-party
-        uses: actions/cache@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
@@ -152,7 +155,7 @@ jobs:
 
       - name: Libraries cache.
         id: cache-libs
-        uses: actions/cache@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.LibrariesPath }}
           key: ${{ runner.OS }}-${{ matrix.arch }}-libs-${{ env.CACHE_KEY }}
@@ -200,21 +203,45 @@ jobs:
 
           echo "ARTIFACT_NAME=$ARTIFACT_NAME" >> $GITHUB_ENV
 
-          API="-D TDESKTOP_API_TEST=ON"
-          if [ $GITHUB_REF == 'refs/heads/nightly' ]; then
-            echo "Use the open credentials."
-            API="-D TDESKTOP_API_ID=611335 -D TDESKTOP_API_HASH=d524b414d21f4d37f08684c1df41ac9c"
-          fi
-          echo "TDESKTOP_BUILD_API=$API" >> $GITHUB_ENV
 
       - name: Free up some disk space.
         shell: bash
         run: bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
 
-      - name: Telegram Desktop build.
-        if: env.ONLY_CACHE == 'false'
+      - name: Save ThirdParty cache.
+        if: steps.cache-third-party.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ steps.cache-third-party.outputs.cache-primary-key }}
+
+      - name: Save Libraries cache.
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: ${{ steps.cache-libs.outputs.cache-primary-key }}
+
+      - name: Memory and disk diagnostics.
+        if: ${{ !inputs.dependencies_only }}
+        shell: pwsh
         run: |
-          cd %TBUILD%\%REPO_NAME%\Telegram
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory | Format-List
+          Get-CimInstance Win32_PageFileUsage | Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage | Format-List
+          Get-PSDrive C,D | Select-Object Name,Used,Free | Format-Table
+
+      - name: Telegram Desktop build.
+        if: ${{ !inputs.dependencies_only }}
+        env:
+          API_MODE: ${{ inputs.api_mode }}
+          TDESKTOP_API_ID: ${{ inputs.api_mode == 'personal' && secrets.TDESKTOP_API_ID || '' }}
+          TDESKTOP_API_HASH: ${{ inputs.api_mode == 'personal' && secrets.TDESKTOP_API_HASH || '' }}
+        run: |
+          @echo off
+          set "TDESKTOP_BUILD_API=-D TDESKTOP_API_TEST=ON"
+          if /I "%API_MODE%"=="personal" set "TDESKTOP_BUILD_API=-D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TDESKTOP_API_ID% -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH%"
+          cd /d "%TBUILD%\%REPO_NAME%\Telegram"
+          if errorlevel 1 exit /b 1
 
           call configure.bat ^
           %TDESKTOP_BUILD_GENERATOR% ^
@@ -223,23 +250,30 @@ jobs:
           -D CMAKE_CONFIGURATION_TYPES=Debug ^
           -D CMAKE_COMPILE_WARNING_AS_ERROR=ON ^
           -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
-          -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF ^
-          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF ^
+          -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
           %TDESKTOP_BUILD_DEFINE%
 
-          cmake --build ..\out --config Debug --parallel
+          if errorlevel 1 exit /b 1
+          cmake --build ..\out --config Debug --target Telegram --parallel 1 -- /p:CL_MPCount=2 /p:MultiProcMaxCount=2
 
-      - name: Move artifact.
-        if: (env.UPLOAD_ARTIFACT == 'true') || (github.ref == 'refs/heads/nightly')
+      - name: Collect artifact and SHA256.
+        if: ${{ !inputs.dependencies_only }}
+        shell: pwsh
         run: |
-          set OUT=%TBUILD%\%REPO_NAME%\out\Debug
-          mkdir artifact
-          move %OUT%\Telegram.exe artifact/
-          move %OUT%\Updater.exe artifact/
-      - uses: actions/upload-artifact@v7
+          $exe = Join-Path $env:TBUILD "$env:REPO_NAME\out\Debug\Telegram.exe"
+          if (-not (Test-Path $exe)) { throw "Telegram.exe not found: $exe" }
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item $exe artifact/Telegram.exe
+          $hash = (Get-FileHash artifact/Telegram.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Telegram.exe" | Set-Content artifact/SHA256.txt -Encoding ascii
+          git -C "$env:TBUILD/$env:REPO_NAME" rev-parse HEAD | Set-Content artifact/COMMIT.txt -Encoding ascii
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         name: Upload artifact.
-        if: (env.UPLOAD_ARTIFACT == 'true') || (github.ref == 'refs/heads/nightly')
+        if: ${{ !inputs.dependencies_only }}
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: artifact\
-          retention-days: 1
+          name: Telegram-${{ env.APP_VERSION }}-Windows-x64-Debug
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7

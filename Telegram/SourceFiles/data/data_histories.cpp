@@ -8,10 +8,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_histories.h"
 
 #include "api/api_text_entities.h"
+#include "api/api_updates.h"
 #include "apiwrap.h"
 #include "base/random.h"
 #include "base/unixtime.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/ephemeral_messages.h"
 #include "data/components/scheduled_messages.h"
@@ -180,6 +182,7 @@ void Histories::unloadAll() {
 }
 
 void Histories::clearAll() {
+	_discardedPrivateReads.clear();
 	_map.clear();
 }
 
@@ -189,17 +192,17 @@ void Histories::readInbox(not_null<History*> history) {
 		const auto last = history->lastServerMessage();
 		DEBUG_LOG(("Reading: last known, reading till %1."
 			).arg(last ? last->id.bare : 0));
-		readInboxTill(history, last ? last->id : 0);
+		readInboxTill(history, last ? last->id : 0, false, true);
 		return;
 	} else if (history->loadedAtBottom()) {
 		if (const auto lastId = history->maxMsgId()) {
 			DEBUG_LOG(("Reading: loaded at bottom, maxMsgId %1."
 				).arg(lastId.bare));
-			readInboxTill(history, lastId);
+			readInboxTill(history, lastId, false, true);
 			return;
 		} else if (history->loadedAtTop()) {
 			DEBUG_LOG(("Reading: loaded at bottom, loaded at top."));
-			readInboxTill(history, 0);
+			readInboxTill(history, 0, false, true);
 			return;
 		}
 		DEBUG_LOG(("Reading: loaded at bottom, but requesting entry."));
@@ -210,7 +213,7 @@ void Histories::readInbox(not_null<History*> history) {
 		const auto last = history->lastServerMessage();
 		DEBUG_LOG(("Reading: got entry, reading till %1."
 			).arg(last ? last->id.bare : 0));
-		readInboxTill(history, last ? last->id : 0);
+		readInboxTill(history, last ? last->id : 0, false, true);
 	});
 }
 
@@ -257,11 +260,29 @@ void Histories::readInboxTill(not_null<History*> history, MsgId tillId) {
 	readInboxTill(history, tillId, false);
 }
 
+void Histories::readInboxTillExplicit(
+		not_null<History*> history,
+		MsgId tillId) {
+	readInboxTill(history, tillId, false, true);
+}
+
 void Histories::readInboxTill(
 		not_null<History*> history,
 		MsgId tillId,
-		bool force) {
+		bool force,
+		bool explicitRead) {
 	Expects(IsServerMsgId(tillId) || (!tillId && !force));
+
+	const auto hide = Core::Ghost::HidesReadReceipts(history->peer);
+	if (hide && !explicitRead) {
+		return;
+	}
+	const auto discarded = _discardedPrivateReads.find(history);
+	const auto recoverDiscardedRead = explicitRead
+		&& IsServerMsgId(tillId)
+		&& (discarded != end(_discardedPrivateReads));
+	force = force || recoverDiscardedRead
+		|| (hide && explicitRead && IsServerMsgId(tillId));
 
 	DEBUG_LOG(("Reading: readInboxTill %1, force %2."
 		).arg(tillId.bare
@@ -308,6 +329,7 @@ void Histories::readInboxTill(
 		}
 		return;
 	} else if (!needsRequest
+		&& !recoverDiscardedRead
 		&& (!maybeState || !maybeState->willReadTill)) {
 		return;
 	}
@@ -713,6 +735,34 @@ void Histories::sendPendingReadInbox(not_null<History*> history) {
 	}
 }
 
+void Histories::cancelPendingPrivateReads() {
+	auto discarded = std::vector<not_null<History*>>();
+	for (auto &[history, state] : _states) {
+		if (state.willReadTill
+			&& Core::Ghost::HidesReadReceipts(history->peer)) {
+			auto &till = _discardedPrivateReads[history];
+			till = std::max(till, state.willReadTill);
+			state.willReadTill = 0;
+			state.willReadWhen = 0;
+			discarded.push_back(history);
+		}
+	}
+	for (const auto &history : discarded) {
+		checkEmptyState(history);
+	}
+	_readRequestsTimer.cancel();
+	sendReadRequests();
+}
+
+bool Histories::hasPendingPresenceRequests() const {
+	return ranges::any_of(_states, [](const auto &entry) {
+		return ranges::any_of(entry.second.sent, [](const auto &request) {
+			return request.second.type == RequestType::Send
+				|| request.second.type == RequestType::ReadInbox;
+		});
+	});
+}
+
 void Histories::reportDelivery(not_null<HistoryItem*> item) {
 	auto &set = _pendingDeliveryReport[item->history()->peer];
 	if (!set.emplace(item->id).second) {
@@ -832,6 +882,12 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
 				MTP_int(tillId)
 			)).done([=](const MTPmessages_AffectedMessages &result) {
 				session().api().applyAffectedMessages(history->peer, result);
+				const auto discarded = _discardedPrivateReads.find(history);
+				if (discarded != end(_discardedPrivateReads)
+					&& discarded->second <= tillId) {
+					_discardedPrivateReads.erase(discarded);
+				}
+				session().updates().notePresenceActivity();
 				finished();
 			}).fail([=] {
 				finished();
@@ -1297,6 +1353,7 @@ int Histories::sendPreparedMessage(
 					const MTPUpdates &result,
 					const MTP::Response &response) {
 				api->applyUpdates(result, randomId);
+				session->updates().notePresenceActivity();
 				done(result, response);
 				finish();
 			}).fail([=](
@@ -1466,7 +1523,15 @@ void Histories::finishSentRequest(
 	const auto i = state->sent.find(id);
 	if (i != end(state->sent)) {
 		session().api().request(i->second.id).cancel();
+		const auto presenceRequest = (i->second.type == RequestType::Send)
+			|| (i->second.type == RequestType::ReadInbox);
 		state->sent.erase(i);
+		if (presenceRequest && Core::Quitting()
+			&& Core::Ghost::HidesOnline(&session())) {
+			crl::on_main(&session(), [] {
+				Core::App().quitPreventFinished();
+			});
+		}
 	}
 	if (!state->postponed.empty() && !postponeHistoryRequest(*state)) {
 		for (auto &[id, postponed] : base::take(state->postponed)) {

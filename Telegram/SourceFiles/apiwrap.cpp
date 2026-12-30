@@ -59,6 +59,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/sticker_set_box.h"
 #include "chat_helpers/message_field.h"
 #include "core/application.h"
+#include "core/core_ghost_settings.h"
 #include "core/core_cloud_password.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
@@ -72,6 +73,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"
 #include "data/data_chat_participant_status.h"
+#include "data/data_document.h"
 #include "data/data_drafts.h"
 #include "data/data_folder.h"
 #include "data/data_forum.h"
@@ -141,6 +143,26 @@ constexpr auto kStatsSessionKillTimeout = 10 * crl::time(1000);
 using PhotoFileLocationId = Data::PhotoFileLocationId;
 using DocumentFileLocationId = Data::DocumentFileLocationId;
 using UpdatedFileReferences = Data::UpdatedFileReferences;
+
+[[nodiscard]] bool ShouldSkipContentRead(
+		not_null<HistoryItem*> item,
+		bool automatic) {
+	const auto peer = item->history()->peer;
+	if (automatic && Core::Ghost::HidesReadReceipts(peer)) {
+		return true;
+	}
+	if (!item->isRegular() || !item->isIncomingUnreadMedia()) {
+		return false;
+	}
+	const auto media = item->media();
+	if (!media || media->ttlSeconds() || media->webpage()) {
+		return false;
+	}
+	const auto document = media->document();
+	return document
+		&& document->isVoiceMessage()
+		&& Core::Ghost::HidesVoicePlaybackReceipts(peer);
+}
 
 [[nodiscard]] bool ShouldSkipPlainDraftCloudSave(
 		not_null<Main::Session*> session,
@@ -1613,14 +1635,17 @@ void ApiWrap::migrateFail(not_null<PeerData*> peer, const QString &error) {
 }
 
 void ApiWrap::markContentsRead(
-		const base::flat_set<not_null<HistoryItem*>> &items) {
+		const base::flat_set<not_null<HistoryItem*>> &items,
+		bool automatic) {
 	auto markedIds = QVector<MTPint>();
 	auto channelMarkedIds = base::flat_map<
 		not_null<ChannelData*>,
 		QVector<MTPint>>();
 	markedIds.reserve(items.size());
 	for (const auto &item : items) {
-		if (!item->markContentsRead(true) || !item->isRegular()) {
+		if (ShouldSkipContentRead(item, automatic)
+			|| !item->markContentsRead(true)
+			|| !item->isRegular()) {
 			continue;
 		}
 		if (const auto channel = item->history()->peer->asChannel()) {
@@ -1634,6 +1659,7 @@ void ApiWrap::markContentsRead(
 			MTP_vector<MTPint>(markedIds)
 		)).done([=](const MTPmessages_AffectedMessages &result) {
 			applyAffectedMessages(result);
+			_session->updates().notePresenceActivity();
 		}).send();
 	}
 	for (const auto &channelIds : channelMarkedIds) {
@@ -1644,8 +1670,12 @@ void ApiWrap::markContentsRead(
 	}
 }
 
-void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
-	if (!item->markContentsRead(true) || !item->isRegular()) {
+void ApiWrap::markContentsRead(
+		not_null<HistoryItem*> item,
+		bool automatic) {
+	if (ShouldSkipContentRead(item, automatic)
+		|| !item->markContentsRead(true)
+		|| !item->isRegular()) {
 		return;
 	}
 	const auto ids = MTP_vector<MTPint>(1, MTP_int(item->id));
@@ -1659,6 +1689,7 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
 			ids
 		)).done([=](const MTPmessages_AffectedMessages &result) {
 			applyAffectedMessages(result);
+			_session->updates().notePresenceActivity();
 		}).send();
 	}
 }
