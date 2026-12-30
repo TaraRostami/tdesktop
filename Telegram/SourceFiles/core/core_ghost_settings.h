@@ -23,6 +23,7 @@ enum class Setting {
 	HideVoicePlaybackReceipts,
 	HideStoryViews,
 	AutoOffline,
+	HideRecordingUpload,
 };
 
 [[nodiscard]] bool GlobalEnabled();
@@ -38,6 +39,7 @@ void Set(not_null<Main::Session*> session, Setting setting, bool value);
 
 [[nodiscard]] bool HidesOnline(not_null<Main::Session*> session);
 [[nodiscard]] bool HidesTyping(not_null<Main::Session*> session);
+[[nodiscard]] bool HidesRecordingUpload(not_null<Main::Session*> session);
 [[nodiscard]] bool HidesReadReceipts(not_null<Main::Session*> session);
 [[nodiscard]] bool HidesReadReceipts(not_null<PeerData*> peer);
 [[nodiscard]] bool HidesVoicePlaybackReceipts(not_null<PeerData*> peer);

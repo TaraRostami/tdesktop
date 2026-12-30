@@ -72,6 +72,7 @@ public:
 		SendProgressType type);
 	void cancelTyping(not_null<History*> history);
 	void cancelPendingTyping();
+	void cancelPendingRecordingUpload();
 
 private:
 	struct Key {

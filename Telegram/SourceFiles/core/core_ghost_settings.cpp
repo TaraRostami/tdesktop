@@ -39,6 +39,7 @@ constexpr auto kGlobalEnabledKey = "custom.ghost.global_enabled";
 			return "hide_voice_playback_receipts";
 		case Setting::HideStoryViews: return "hide_story_views";
 		case Setting::AutoOffline: return "auto_offline";
+		case Setting::HideRecordingUpload: return "hide_recording_upload";
 		}
 		Unexpected("Value in Ghost::Setting.");
 	}();
@@ -54,6 +55,7 @@ constexpr auto kGlobalEnabledKey = "custom.ghost.global_enabled";
 struct EffectiveState {
 	bool online = false;
 	bool typing = false;
+	bool recordingUpload = false;
 	bool read = false;
 	bool stories = false;
 	bool autoOffline = false;
@@ -63,6 +65,7 @@ struct EffectiveState {
 	return {
 		HidesOnline(session),
 		HidesTyping(session),
+		HidesRecordingUpload(session),
 		HidesReadReceipts(session),
 		HidesStoryViews(session),
 		AutoOfflineEnabled(session),
@@ -75,6 +78,9 @@ void ApplyTransitions(
 	const auto after = Capture(session);
 	if (!before.typing && after.typing) {
 		session->sendProgressManager().cancelPendingTyping();
+	}
+	if (!before.recordingUpload && after.recordingUpload) {
+		session->sendProgressManager().cancelPendingRecordingUpload();
 	}
 	if (!before.read && after.read) {
 		session->data().histories().cancelPendingPrivateReads();
@@ -148,6 +154,11 @@ bool HidesOnline(not_null<Main::Session*> session) {
 
 bool HidesTyping(not_null<Main::Session*> session) {
 	return EffectiveEnabled(session) && Get(session, Setting::HideTyping);
+}
+
+bool HidesRecordingUpload(not_null<Main::Session*> session) {
+	return EffectiveEnabled(session)
+		&& Get(session, Setting::HideRecordingUpload);
 }
 
 bool HidesReadReceipts(not_null<Main::Session*> session) {

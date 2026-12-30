@@ -24,6 +24,21 @@ constexpr auto kSendMySpeakingInterval = 3 * crl::time(1000);
 constexpr auto kSendMyTypingInterval = 5 * crl::time(1000);
 constexpr auto kSendTypingsToOfflineFor = TimeId(30);
 
+[[nodiscard]] bool IsRecordingOrUploading(SendProgressType type) {
+	using Type = SendProgressType;
+	switch (type) {
+	case Type::RecordVideo:
+	case Type::RecordVoice:
+	case Type::RecordRound:
+	case Type::UploadVideo:
+	case Type::UploadVoice:
+	case Type::UploadRound:
+	case Type::UploadPhoto:
+	case Type::UploadFile: return true;
+	default: return false;
+	}
+}
+
 } // namespace
 
 SendProgressManager::SendProgressManager(not_null<Main::Session*> session)
@@ -73,6 +88,24 @@ void SendProgressManager::cancelPendingTyping() {
 	}
 }
 
+void SendProgressManager::cancelPendingRecordingUpload() {
+	for (auto i = _requests.begin(); i != _requests.end();) {
+		if (IsRecordingOrUploading(i->first.type)) {
+			_session->api().request(i->second).cancel();
+			i = _requests.erase(i);
+		} else {
+			++i;
+		}
+	}
+	for (auto i = _updated.begin(); i != _updated.end();) {
+		if (IsRecordingOrUploading(i->first.type)) {
+			i = _updated.erase(i);
+		} else {
+			++i;
+		}
+	}
+}
+
 void SendProgressManager::update(
 		not_null<History*> history,
 		SendProgressType type,
@@ -85,8 +118,10 @@ void SendProgressManager::update(
 		MsgId topMsgId,
 		SendProgressType type,
 		int progress) {
-	if (type == SendProgressType::Typing
-		&& Core::Ghost::HidesTyping(_session)) {
+	if ((type == SendProgressType::Typing
+			&& Core::Ghost::HidesTyping(_session))
+		|| (IsRecordingOrUploading(type)
+			&& Core::Ghost::HidesRecordingUpload(_session))) {
 		cancel(history, topMsgId, type);
 		return;
 	}

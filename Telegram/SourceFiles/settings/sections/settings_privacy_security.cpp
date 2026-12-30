@@ -1152,6 +1152,7 @@ void BuildGhostSection(SectionBuilder &builder) {
 		.keywords = {
 			u"ghost mode"_q, u"online"_q, u"typing"_q,
 			u"read receipts"_q, u"voice"_q, u"stories"_q,
+			u"recording"_q, u"upload"_q,
 		},
 	});
 
@@ -1196,6 +1197,9 @@ void BuildGhostSection(SectionBuilder &builder) {
 		add(Setting::HideTyping,
 			u"privacy/ghost_typing"_q,
 			tr::lng_custom_ghost_typing());
+		add(Setting::HideRecordingUpload,
+			u"privacy/ghost_recording_upload"_q,
+			tr::lng_custom_ghost_recording_upload());
 		add(Setting::HideReadReceipts,
 			u"privacy/ghost_read_receipts"_q,
 			tr::lng_custom_ghost_read_receipts());
