@@ -25,6 +25,11 @@ enum class Setting {
 	AutoOffline,
 };
 
+[[nodiscard]] bool GlobalEnabled();
+[[nodiscard]] rpl::producer<bool> GlobalEnabledValue();
+void SetGlobalEnabled(bool value);
+[[nodiscard]] bool EffectiveEnabled(not_null<Main::Session*> session);
+
 [[nodiscard]] bool Get(not_null<Main::Session*> session, Setting setting);
 [[nodiscard]] rpl::producer<bool> Value(
 	not_null<Main::Session*> session,
