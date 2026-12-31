@@ -32,7 +32,7 @@ jobs:
   windows:
     name: Windows x64 (Debug)
     runs-on: windows-latest
-    timeout-minutes: 360
+    timeout-minutes: 300
 
     strategy:
       matrix:
@@ -87,6 +87,37 @@ jobs:
           Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
           Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
           exit 0
+
+      - name: Check pagefile disk capacity.
+        if: ${{ !inputs.dependencies_only }}
+        shell: pwsh
+        run: |
+          $drive = Get-PSDrive -Name D -ErrorAction Stop
+          if ($drive.Free -lt 48GB) {
+            throw 'Insufficient free space on D: for the 32 GB pagefile and build scratch space.'
+          }
+          Write-Host ('D: free before allocating pagefile: {0:N1} GiB' -f ($drive.Free / 1GB))
+
+      - name: Expand runner pagefile.
+        if: ${{ !inputs.dependencies_only }}
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: '32GB'
+          maximum-size: '32GB'
+          disk-root: 'D:'
+
+      - name: Verify active virtual memory.
+        if: ${{ !inputs.dependencies_only }}
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          $pages = @(Get-CimInstance Win32_PageFileUsage)
+          $pages | Select-Object Name,AllocatedBaseSize,CurrentUsage | Format-Table
+          $page = $pages | Where-Object { $_.Name -ieq 'D:\pagefile.sys' } | Select-Object -First 1
+          Write-Host ('Total virtual memory: {0:N1} GiB' -f ($os.TotalVirtualMemorySize / 1MB))
+          if (-not $page -or $page.AllocatedBaseSize -lt 30720 -or $os.TotalVirtualMemorySize -lt 40 * 1MB) {
+            throw 'The enlarged pagefile is not active or total virtual memory is below 40 GiB. Stopping before dependency preparation.'
+          }
 
       - name: Prepare directories.
         run: |
@@ -230,7 +261,7 @@ jobs:
           Get-CimInstance Win32_PageFileUsage | Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage | Format-List
           Get-PSDrive C,D | Select-Object Name,Used,Free | Format-Table
 
-      - name: Telegram Desktop build.
+      - name: Configure Telegram Desktop.
         if: ${{ !inputs.dependencies_only }}
         env:
           API_MODE: ${{ inputs.api_mode }}
@@ -255,7 +286,113 @@ jobs:
           %TDESKTOP_BUILD_DEFINE%
 
           if errorlevel 1 exit /b 1
-          cmake --build ..\out --config Debug --target Telegram --parallel 1 -- /p:CL_MPCount=2 /p:MultiProcMaxCount=2
+          exit /b 0
+
+      - name: Telegram Desktop build.
+        if: ${{ !inputs.dependencies_only }}
+        shell: pwsh
+        run: |
+          # Do not let PowerShell turn a native nonzero exit into an exception
+          # before we can inspect the MSBuild log and decide whether to retry.
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          Set-Location -LiteralPath (Join-Path $env:TBUILD "$env:REPO_NAME\Telegram")
+          $cmakeExe = (Get-Command cmake.exe -CommandType Application -ErrorAction Stop).Source
+          $logDir = Join-Path $env:RUNNER_TEMP 'telegram-compile-Debug'
+          New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+          # Sample actual commit charge/limit while compiling, not only before build.
+          # Telemetry is best-effort and must never change the build result.
+          $monitor = $null
+          try {
+            $monitor = Start-Job -ErrorAction Stop -ScriptBlock {
+              try {
+                while ($true) {
+                  $memory = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop
+                  if ($null -eq $memory -or $memory.CommitLimit -le 0) {
+                    throw 'Memory performance counters unavailable.'
+                  }
+                  '[memory {0:HH:mm:ss} UTC] commit {1:N2}/{2:N2} GiB ({3:N1}%); available RAM {4:N0} MiB' -f `
+                    ([DateTime]::UtcNow), ($memory.CommittedBytes / 1GB), ($memory.CommitLimit / 1GB), `
+                    (100.0 * $memory.CommittedBytes / $memory.CommitLimit), $memory.AvailableMBytes
+                  Start-Sleep -Seconds 15
+                }
+              } catch {
+                "[memory] sampling unavailable: $($_.Exception.Message)"
+              }
+            }
+          } catch {
+            Write-Warning "Could not start memory telemetry: $($_.Exception.Message)"
+          }
+
+          function Receive-MemorySamples {
+            if ($null -ne $monitor) {
+              try {
+                Receive-Job -Job $monitor -ErrorAction Stop | ForEach-Object { Write-Host $_ }
+              } catch {
+                Write-Warning "Memory telemetry unavailable: $($_.Exception.Message)"
+              }
+            }
+          }
+
+          function Invoke-BuildAttempt {
+            param([int]$Jobs, [string]$LogPath)
+            Write-Host "Starting Debug build: CL_MPCount=$Jobs, MultiProcMaxCount=$Jobs"
+            $arguments = @('--build', '..\out', '--config', 'Debug', '--target', 'Telegram',
+              '--parallel', '1', '--', "/p:CL_MPCount=$Jobs", "/p:MultiProcMaxCount=$Jobs")
+            $nextDrain = [DateTime]::UtcNow
+            & $cmakeExe @arguments 2>&1 | Tee-Object -FilePath $LogPath | ForEach-Object {
+              Write-Host $_
+              if ([DateTime]::UtcNow -ge $nextDrain) {
+                Receive-MemorySamples
+                $nextDrain = [DateTime]::UtcNow.AddSeconds(15)
+              }
+            }
+            $result = $LASTEXITCODE
+            Receive-MemorySamples
+            return [int]$result
+          }
+
+          function Test-MemoryFailure {
+            param([string]$LogPath)
+            if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) { return $false }
+            $memoryCodes = @('C1060', 'C1076', 'C3859', 'LNK1102')
+            # MSB6006 is a generic tool-exit wrapper, not evidence of memory failure alone.
+            $allowedCodes = $memoryCodes + @('MSB6006')
+            $codes = @(Select-String -LiteralPath $LogPath -AllMatches -Pattern '(?i)\b(?:fatal\s+)?error\s+(?<code>[A-Z]+\d{3,5})\b' |
+              ForEach-Object { $_.Matches } |
+              ForEach-Object { $_.Groups['code'].Value.ToUpperInvariant() } |
+              Sort-Object -Unique)
+            $memoryFound = @($codes | Where-Object { $_ -in $memoryCodes }).Count -gt 0
+            $otherCodes = @($codes | Where-Object { $_ -notin $allowedCodes })
+            $otherFailure = Select-String -LiteralPath $LogPath -Quiet -Pattern '(?i)^\s*(?:CMake Error\b|error(?:\[[A-Z]\d+\])?:)'
+            return ($memoryFound -and $otherCodes.Count -eq 0 -and -not $otherFailure)
+          }
+
+          $exitCode = 1
+          try {
+            $firstLog = Join-Path $logDir 'attempt-1.log'
+            $exitCode = Invoke-BuildAttempt -Jobs 2 -LogPath $firstLog
+            if ($exitCode -ne 0 -and (Test-MemoryFailure -LogPath $firstLog)) {
+              Write-Warning 'Memory-specific build failure detected. Retrying once with one compiler process in the existing build tree.'
+              # cmake/MSBuild have exited; give remaining workers a short cleanup interval.
+              Start-Sleep -Seconds 15
+              $retryLog = Join-Path $logDir 'attempt-2.log'
+              $exitCode = Invoke-BuildAttempt -Jobs 1 -LogPath $retryLog
+            } elseif ($exitCode -ne 0) {
+              Write-Host 'Build failed outside the memory-only retry rule; not retrying.'
+            }
+            if ($exitCode -eq 0) {
+              Write-Host 'Debug build finished successfully.'
+            }
+          } finally {
+            Receive-MemorySamples
+            if ($null -ne $monitor) {
+              Stop-Job -Job $monitor -ErrorAction SilentlyContinue
+              Remove-Job -Job $monitor -Force -ErrorAction SilentlyContinue
+            }
+          }
+          exit $exitCode
 
       - name: Collect artifact and SHA256.
         if: ${{ !inputs.dependencies_only }}
@@ -290,4 +427,4 @@ jobs:
           name: Telegram-${{ env.APP_VERSION }}-Windows-x64-Debug
           path: artifact/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
