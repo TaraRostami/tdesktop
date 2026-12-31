@@ -14,6 +14,14 @@ on:
           - personal
         default: test
         required: true
+      delivery_mode:
+        description: Build output delivery (personal API requires telegram)
+        type: choice
+        options:
+          - telegram
+          - github
+        default: telegram
+        required: true
       dependencies_only:
         description: Prepare and save dependency caches without building Telegram.exe
         type: boolean
@@ -52,17 +60,18 @@ jobs:
         shell: pwsh
         env:
           API_MODE: ${{ inputs.api_mode }}
-          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          DELIVERY_MODE: ${{ inputs.delivery_mode }}
           TDESKTOP_API_ID: ${{ inputs.api_mode == 'personal' && secrets.TDESKTOP_API_ID || '' }}
           TDESKTOP_API_HASH: ${{ inputs.api_mode == 'personal' && secrets.TDESKTOP_API_HASH || '' }}
         run: |
+          if ($env:DELIVERY_MODE -notin @('telegram', 'github')) { throw 'Unrecognized delivery mode.' }
           if ($env:API_MODE -eq 'test') {
             Write-Host 'Test credentials selected. For development/testing only.'
             exit 0
           }
           if ($env:API_MODE -ne 'personal') { throw 'Unrecognized API mode.' }
-          if ($env:REPOSITORY_PRIVATE -ne 'true') {
-            throw 'Personal API builds require a private repository: the executable contains the API credentials.'
+          if ($env:DELIVERY_MODE -ne 'telegram') {
+            throw 'Personal API builds require encrypted private Telegram delivery; GitHub artifacts are disabled.'
           }
           $apiId = 0
           if ($env:TDESKTOP_API_ID -notmatch '^[1-9][0-9]*$' -or
@@ -136,6 +145,18 @@ jobs:
           submodules: recursive
           persist-credentials: false
           path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Preflight private Telegram delivery.
+        if: ${{ !inputs.dependencies_only && inputs.delivery_mode == 'telegram' }}
+        shell: pwsh
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BUILD_ARCHIVE_PASSWORD: ${{ secrets.BUILD_ARCHIVE_PASSWORD }}
+        run: |
+          $script = Join-Path $env:TBUILD "$env:REPO_NAME\.github\scripts\deliver_build.py"
+          python -I $script preflight --configuration Debug
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: First set up.
         shell: bash
@@ -422,10 +443,22 @@ jobs:
           git -C "$env:TBUILD/$env:REPO_NAME" rev-parse HEAD | Set-Content artifact/COMMIT.txt -Encoding ascii
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        name: Upload artifact.
-        if: ${{ !inputs.dependencies_only }}
+        name: Upload artifact (test API only).
+        if: ${{ !inputs.dependencies_only && inputs.delivery_mode == 'github' && inputs.api_mode == 'test' }}
         with:
           name: Telegram-${{ env.APP_VERSION }}-Windows-x64-Debug
           path: artifact/
           if-no-files-found: error
           retention-days: 1
+
+      - name: Deliver encrypted build to private Telegram chat.
+        if: ${{ !inputs.dependencies_only && inputs.delivery_mode == 'telegram' }}
+        shell: pwsh
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BUILD_ARCHIVE_PASSWORD: ${{ secrets.BUILD_ARCHIVE_PASSWORD }}
+        run: |
+          $script = Join-Path $env:TBUILD "$env:REPO_NAME\.github\scripts\deliver_build.py"
+          python -I $script send --configuration Debug --version $env:APP_VERSION --source artifact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
