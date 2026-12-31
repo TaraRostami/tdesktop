@@ -174,6 +174,8 @@ jobs:
           restore-keys: ${{ runner.OS }}-${{ matrix.arch }}-libs-
 
       - name: Libraries.
+        env:
+          SKIP_DUMPSYMS: "1"
         run: |
           set CARGO_INCREMENTAL=0
           %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
@@ -274,12 +276,26 @@ jobs:
         if: ${{ !inputs.dependencies_only }}
         shell: pwsh
         run: |
-          $exe = Join-Path $env:TBUILD "$env:REPO_NAME\out\Release\Telegram.exe"
-          if (-not (Test-Path $exe)) { throw "Telegram.exe not found: $exe" }
-          New-Item -ItemType Directory -Force artifact | Out-Null
-          Copy-Item $exe artifact/Telegram.exe
-          $hash = (Get-FileHash artifact/Telegram.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Telegram.exe" | Set-Content artifact/SHA256.txt -Encoding ascii
+          $out = Join-Path $env:TBUILD "$env:REPO_NAME\out\Release"
+          # Package the matching widget helper, including the D3D module when built.
+          $files = @('Telegram.exe', 'modules/x64/TelegramWidgetHelper.exe')
+          $d3d = 'modules/x64/d3d/d3dcompiler_47.dll'
+          if (Test-Path -LiteralPath (Join-Path $out $d3d) -PathType Leaf) {
+            $files += $d3d
+          }
+          foreach ($relative in $files) {
+            $source = Join-Path $out $relative
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+              throw "Required build output missing: $source"
+            }
+            $destination = Join-Path 'artifact' $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath $source -Destination $destination
+          }
+          $files | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath (Join-Path 'artifact' $_) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          } | Set-Content artifact/SHA256.txt -Encoding ascii
           git -C "$env:TBUILD/$env:REPO_NAME" rev-parse HEAD | Set-Content artifact/COMMIT.txt -Encoding ascii
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
