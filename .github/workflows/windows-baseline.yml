@@ -1,4 +1,4 @@
-# Derived from Telegram Desktop v7.5.4 .github/workflows/win.yml.
+# Derived from Telegram Desktop v7.6.0 .github/workflows/win.yml.
 # Manual Windows x64 build. Test API for development only; personal API requires a private repository.
 # Dependency caches are saved before the application build and MSBuild concurrency is capped.
 name: Windows x64 - Debug
@@ -112,6 +112,16 @@ jobs:
           DOCPATH=$TBUILD/$REPO_NAME/docs/building-win.md
           SDK="$(grep "SDK version" $DOCPATH | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
           echo "SDK=$SDK" >> $GITHUB_ENV
+
+          # Derive the artifact version from the checked-out source, not a fixed tag.
+          VERSION_FILE="$TBUILD/$REPO_NAME/Telegram/build/version"
+          APP_VERSION="$(awk '$1 == "AppVersionStr" { sub(/\r$/, "", $2); print $2 }' "$VERSION_FILE")"
+          if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Missing or invalid AppVersionStr in Telegram/build/version."
+            exit 1
+          fi
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "Telegram source version: $APP_VERSION"
 
           sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
 
@@ -251,19 +261,33 @@ jobs:
         if: ${{ !inputs.dependencies_only }}
         shell: pwsh
         run: |
-          $exe = Join-Path $env:TBUILD "$env:REPO_NAME\out\Debug\Telegram.exe"
-          if (-not (Test-Path $exe)) { throw "Telegram.exe not found: $exe" }
-          New-Item -ItemType Directory -Force artifact | Out-Null
-          Copy-Item $exe artifact/Telegram.exe
-          $hash = (Get-FileHash artifact/Telegram.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Telegram.exe" | Set-Content artifact/SHA256.txt -Encoding ascii
+          $out = Join-Path $env:TBUILD "$env:REPO_NAME\out\Debug"
+          # Package the matching widget helper, including the D3D module when built.
+          $files = @('Telegram.exe', 'modules/x64/TelegramWidgetHelper.exe')
+          $d3d = 'modules/x64/d3d/d3dcompiler_47.dll'
+          if (Test-Path -LiteralPath (Join-Path $out $d3d) -PathType Leaf) {
+            $files += $d3d
+          }
+          foreach ($relative in $files) {
+            $source = Join-Path $out $relative
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+              throw "Required build output missing: $source"
+            }
+            $destination = Join-Path 'artifact' $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath $source -Destination $destination
+          }
+          $files | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath (Join-Path 'artifact' $_) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          } | Set-Content artifact/SHA256.txt -Encoding ascii
           git -C "$env:TBUILD/$env:REPO_NAME" rev-parse HEAD | Set-Content artifact/COMMIT.txt -Encoding ascii
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         name: Upload artifact.
         if: ${{ !inputs.dependencies_only }}
         with:
-          name: Telegram-7.5.4-Windows-x64-Debug
+          name: Telegram-${{ env.APP_VERSION }}-Windows-x64-Debug
           path: artifact/
           if-no-files-found: error
           retention-days: 7
