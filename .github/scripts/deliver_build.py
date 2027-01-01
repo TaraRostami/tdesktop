@@ -19,6 +19,8 @@ import zipfile
 PART_BYTES = 45 * 1024 * 1024
 API = "https://api.telegram.org"
 MAX_ATTEMPTS = 4
+# Telegram sendMessage accepts at most 4096 characters. Reports are ASCII.
+MAX_REPORT_CHARS = 3500
 
 class DeliveryError(Exception):
     pass
@@ -118,17 +120,30 @@ class Telegram:
     def message(self, text):
         result = self.call("sendMessage", {"chat_id": self.chat, "text": text})
         self.verify_message(result)
+        # Text is optional in the general Message schema. If present, check
+        # that Telegram returned the expected plain-text message.
+        if "text" in result and result["text"] != text:
+            raise DeliveryError("Telegram returned different report text.")
 
     def verify_message(self, result):
-        if not isinstance(result, dict) or str(result.get("chat", {}).get("id")) != self.chat or type(result.get("message_id")) is not int:
+        chat = result.get("chat") if isinstance(result, dict) else None
+        if (not isinstance(chat, dict) or str(chat.get("id")) != self.chat
+                or type(result.get("message_id")) is not int
+                or result["message_id"] <= 0):
             raise DeliveryError("Telegram did not confirm delivery to the expected chat.")
 
     def document(self, path, caption):
         result = self.call("sendDocument", {"chat_id": self.chat, "caption": caption}, path)
         self.verify_message(result)
-        doc = result.get("document", {})
-        if doc.get("file_name") != path.name or doc.get("file_size") != path.stat().st_size:
-            raise DeliveryError("Telegram did not confirm the expected document name and size.")
+        doc = result.get("document")
+        if not isinstance(doc, dict):
+            raise DeliveryError("Telegram did not return document metadata.")
+        # Preserve strict confirmation for binary archive parts, but never
+        # print returned metadata, request URLs or credentials.
+        if doc.get("file_name") != path.name:
+            raise DeliveryError("Telegram document file_name is missing or mismatched.")
+        if type(doc.get("file_size")) is not int or doc["file_size"] != path.stat().st_size:
+            raise DeliveryError("Telegram document file_size is missing or mismatched.")
 
 def seven_zip():
     candidates = [shutil.which("7z.exe"), shutil.which("7z"), shutil.which("7zz")]
@@ -201,14 +216,46 @@ def split_archive(archive, limit=PART_BYTES):
     return parts
 
 def make_manifest(archive, parts):
-    manifest = archive.with_name(archive.name + ".delivery.txt")
     lines = ["Delivery complete only when every listed file is received.",
              f"Archive: {archive.name}", f"Archive bytes: {archive.stat().st_size}",
              f"Archive SHA256: {sha256(archive)}", f"Parts: {len(parts)}",
              "Ordered files (SHA256 | bytes | filename):"]
     lines += [f"{sha256(part)} | {part.stat().st_size} | {part.name}" for part in parts]
-    manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return manifest
+    return "\n".join(lines)
+
+
+def report_messages(archive, parts, *, preflight=False):
+    # Keep each hash/filename line intact and repeat the archive identity
+    # on each page. No parse_mode, URLs or Markdown escaping required.
+    title = "PREFLIGHT TEST ONLY (not a build)" if preflight else "Build delivery report"
+    lines = make_manifest(archive, parts).splitlines()
+    header = f"{title} | {archive.name}"
+    # There can be no more pages than lines; reserve the longest header.
+    longest_prefix = f"{header} | report {len(lines)}/{len(lines)}\n"
+    capacity = MAX_REPORT_CHARS - len(longest_prefix)
+    pages, current = [], ""
+    for line in lines:
+        if not line.isascii() or len(line) > capacity:
+            raise DeliveryError("Delivery report contains an invalid or oversized line.")
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > capacity:
+            pages.append(current)
+            current = line
+        else:
+            current = candidate
+    if current:
+        pages.append(current)
+    return [f"{header} | report {index}/{len(pages)}\n{page}"
+            for index, page in enumerate(pages, 1)]
+
+
+def send_report(bot, messages):
+    for index, message in enumerate(messages, 1):
+        bot.message(message)
+        print(f"Delivery report {index}/{len(messages)} confirmed.", flush=True)
+        if index < len(messages):
+            time.sleep(1)
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -236,7 +283,9 @@ def main():
             probe_zip = root / f"delivery-preflight-run{run}-a{attempt}.zip"
             make_archive(exe, probe, probe_zip, password)
             bot.document(probe_zip, f"Preflight test only (not the build): Windows x64 {args.configuration}, run {run}/{attempt}.")
-            print("Telegram private chat, encrypted ZIP and document upload preflight passed.", flush=True)
+            time.sleep(1)
+            send_report(bot, report_messages(probe_zip, [probe_zip], preflight=True))
+            print("Telegram private chat, encrypted ZIP, document upload and text report preflight passed.", flush=True)
             return
         if not args.version or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
             raise DeliveryError("Invalid version.")
@@ -252,15 +301,16 @@ def main():
             raise DeliveryError("Insufficient temporary disk for encryption and splitting.")
         make_archive(exe, source, archive, password)
         parts = split_archive(archive)
-        manifest = make_manifest(archive, parts)
+        # Prepare and validate every report page before sending any build part.
+        messages = report_messages(archive, parts)
         for index, part in enumerate(parts, 1):
             bot.document(part, f"Windows x64 {args.configuration} | {args.version} | run {run}/{attempt} | part {index}/{len(parts)}")
             print(f"Delivery part {index}/{len(parts)} confirmed.", flush=True)
             if index < len(parts):
                 time.sleep(1)
         time.sleep(1)
-        bot.document(manifest, f"Build delivery complete: {len(parts)} file(s), {args.configuration}, run {run}/{attempt}. Verify SHA256 before extraction.")
-        print("All files and delivery manifest confirmed by Telegram.", flush=True)
+        send_report(bot, messages)
+        print("All files and delivery report confirmed by Telegram.", flush=True)
 
 if __name__ == "__main__":
     try:
